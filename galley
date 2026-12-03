@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""mdpreview-gtk - a tiny Markdown editor with a live, CSS-styled preview.
+"""Galley - a tiny Markdown editor with a live, CSS-styled preview.
 
-Usage: mdpreview-gtk.py [FILE.md] [STYLE.css]
+Usage: galley [FILE.md] [STYLE.css]
 
 Needs GTK 3, WebKitGTK and the Python 'markdown' package. GtkSourceView 4
 is optional and adds editor themes, Markdown highlighting and undo.
@@ -42,7 +42,7 @@ except ImportError:
     markdown = None
 
 # Remembers the last stylesheet between runs.
-SETTINGS = Path(GLib.get_user_config_dir()) / "mdpreview" / "settings.json"
+SETTINGS = Path(GLib.get_user_config_dir()) / "galley" / "settings.json"
 
 
 def load_settings():
@@ -546,6 +546,9 @@ class Window(Gtk.Window):
 
 
 def main():
+    # Lets the desktop match the window to galley.desktop (dock icon, etc.).
+    GLib.set_prgname("galley")
+    GLib.set_application_name("Galley")
     args = sys.argv[1:]
     win = Window(args[0] if args else None, args[1] if len(args) > 1 else None)
     win.show_all()
