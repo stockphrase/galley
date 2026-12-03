@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="galley-leaf" name="Galley Leaf" version="1.0">
+  <author>Galley</author>
+  <description>Slate blue with Hoplark orange headings, gold markers and green code.</description>
+
+  <color name="bg" value="#393c4a"/>
+  <color name="bg2" value="#4f5661"/>
+  <color name="tx" value="#eeefe9"/>
+  <color name="tx_soft" value="#d9cab8"/>
+  <color name="tx_strong" value="#eeefe9"/>
+  <color name="heading" value="#f48226"/>
+  <color name="mark" value="#edd665"/>
+  <color name="rule" value="#a28b85"/>
+  <color name="quote" value="#a28b85"/>
+  <color name="link" value="#94a4b1"/>
+  <color name="plumbing" value="#a28b85"/>
+  <color name="code_fg" value="#eeefe9"/>
+  <color name="code_bg" value="#4d7651"/>
+  <color name="block_fg" value="#eeefe9"/>
+  <color name="block_bg" value="#4d7651"/>
+  <color name="sel" value="#5f7083"/>
+  <color name="find_fg" value="#393c4a"/>
+  <color name="find_bg" value="#edd665"/>
+  <color name="caret" value="#f48226"/>
+  <color name="faint" value="#94a4b1"/>
+  <color name="error" value="#f07032"/>
+  <color name="ui" value="#5f7083"/>
+
+  <style name="text" foreground="tx" background="bg"/>
+  <style name="cursor" foreground="caret"/>
+  <style name="selection" background="sel"/>
+  <style name="selection-unfocused" background="ui"/>
+  <style name="current-line" background="bg2"/>
+  <style name="line-numbers" foreground="faint" background="bg"/>
+  <style name="current-line-number" foreground="heading" background="bg2" bold="true"/>
+  <style name="right-margin" foreground="ui" background="bg2"/>
+  <style name="draw-spaces" foreground="ui"/>
+  <style name="bracket-match" foreground="heading" background="ui" bold="true"/>
+  <style name="bracket-mismatch" foreground="error" underline="true"/>
+  <style name="search-match" foreground="find_fg" background="find_bg"/>
+  <style name="def:heading" foreground="heading" bold="true"/>
+  <style name="def:list-marker" foreground="mark" bold="true"/>
+  <style name="def:shebang" foreground="quote" bold="true"/>
+  <style name="def:thematic-break" foreground="rule" bold="true"/>
+  <style name="def:special-char" foreground="mark"/>
+  <style name="def:note" foreground="mark"/>
+  <style name="def:link-text" foreground="link"/>
+  <style name="def:link-symbol" foreground="plumbing" bold="true"/>
+  <style name="def:link-destination" foreground="plumbing" underline="true"/>
+  <style name="def:underlined" foreground="plumbing" underline="true"/>
+  <style name="def:net-address" foreground="plumbing" underline="true"/>
+  <style name="def:preprocessor" foreground="plumbing"/>
+  <style name="def:emphasis" foreground="tx_soft" italic="true"/>
+  <style name="def:strong-emphasis" foreground="tx_strong" bold="true"/>
+  <style name="def:inline-code" foreground="code_fg" background="code_bg"/>
+  <style name="def:preformatted-section" foreground="block_fg" background="block_bg"/>
+  <style name="def:comment" foreground="faint" italic="true"/>
+  <style name="def:doc-comment" foreground="faint" italic="true"/>
+  <style name="def:keyword" foreground="heading" bold="true"/>
+  <style name="def:statement" foreground="heading"/>
+  <style name="def:type" foreground="link" bold="true"/>
+  <style name="def:function" foreground="tx_strong" bold="true"/>
+  <style name="def:string" foreground="link"/>
+  <style name="def:character" foreground="link"/>
+  <style name="def:constant" foreground="mark"/>
+  <style name="def:number" foreground="mark"/>
+  <style name="def:boolean" foreground="mark"/>
+  <style name="def:builtin" foreground="link"/>
+  <style name="def:identifier" foreground="tx"/>
+  <style name="def:operator" foreground="plumbing"/>
+  <style name="def:error" foreground="error" underline="true"/>
+  <style name="def:warning" foreground="mark"/>
+  <style name="def:insertion" foreground="link"/>
+  <style name="def:deletion" foreground="error" strikethrough="true"/>
+</style-scheme>

@@ -1,0 +1,257 @@
+/*
+ * folio.css — a book-typography stylesheet for mdpreview
+ *
+ * One type family throughout, with hierarchy built from size, italic and
+ * small capitals rather than bold sans-serif headings. Paragraphs are
+ * indented in the book manner, spacing follows the line height, and
+ * figures are old-style in running text but lining in tables.
+ *
+ * Fonts: EB Garamond for text, Fira Mono for code.
+ *   sudo apt install fonts-ebgaramond
+ * Fira Mono ships with Pop!_OS. Falls back to Libertinus Serif, Noto Serif
+ * or Georgia if EB Garamond isn't installed.
+ */
+
+:root {
+  --ink: #2a2623;
+  --muted: #6e665f;
+  --rubric: #9e2b25;   /* the traditional red of book rubrication */
+  --rule: #cfc8c0;
+  --tint: #f3f1ef;
+  --paper: #fffdfa;
+
+  --serif: "EB Garamond", "Libertinus Serif", "Noto Serif", Georgia, serif;
+  --mono: "Fira Mono", "DejaVu Sans Mono", monospace;
+
+  --lh: 1.5rem;        /* one line of body text; spacing derives from it */
+}
+
+/* ---------- Page and text block ---------- */
+
+html {
+  font-size: 20px;     /* Garamond's small x-height needs a larger size on screen */
+  background: var(--paper);
+}
+
+body {
+  max-width: 33em;     /* about 65–70 characters per line */
+  margin: 0 auto;
+  padding: 3em 1.5em 5em;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1rem;
+  line-height: 1.5;
+  font-kerning: normal;
+  font-variant-ligatures: common-ligatures;
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  text-rendering: optimizeLegibility;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  overflow-wrap: break-word;
+}
+
+/* ---------- Paragraphs: indented, not spaced ---------- */
+
+p { margin: 0; }
+p + p { text-indent: 1.5em; }
+
+/* Blocks other than paragraphs keep a full line of space around them. */
+ul, ol, dl, blockquote, pre, table, figure, img, .footnote {
+  margin-top: var(--lh);
+  margin-bottom: var(--lh);
+}
+ul + p, ol + p, dl + p, blockquote + p, pre + p, table + p { text-indent: 0; }
+
+/* ---------- Headings ---------- */
+
+h1, h2, h3, h4, h5, h6 {
+  font-weight: 400;
+  line-height: 1.2;
+  hyphens: manual;
+  -webkit-hyphens: manual;
+  break-after: avoid;
+}
+
+h1 {
+  font-size: 2.6em;
+  letter-spacing: -0.01em;
+  margin: 0 0 1.2rem;
+}
+
+h2 {
+  font-size: 1.55em;
+  margin: 2.25rem 0 0.75rem;
+}
+
+/* Small capitals, lightly letterspaced, as in a book's section heads. */
+h3 {
+  font-size: 1em;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.08em;
+  margin: 1.5rem 0 0.375rem;
+}
+
+h4, h5, h6 {
+  font-size: 1em;
+  font-style: italic;
+  margin: 1.5rem 0 0;
+}
+
+/* The first paragraph of a section is never indented. */
+h1 + p, h2 + p, h3 + p, h4 + p, h5 + p, h6 + p, hr + p { text-indent: 0; }
+
+/* ---------- Inline text ---------- */
+
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--rubric);
+  text-decoration-thickness: 0.06em;
+  text-underline-offset: 0.18em;
+}
+a:hover { color: var(--rubric); }
+
+strong { font-weight: 600; }
+
+abbr {
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.8em;
+  background: var(--tint);
+  padding: 0.1em 0.25em;
+  border-radius: 2px;
+  hyphens: none;
+}
+
+/* ---------- Lists ---------- */
+
+ul, ol { padding-left: 1.5em; }
+li + li, li > ul, li > ol { margin-top: 0.25em; }
+li > ul, li > ol { margin-bottom: 0; }
+li > p + p { text-indent: 0; margin-top: 0.5em; }
+li::marker { color: var(--muted); }
+/* The dash is drawn as ordinary text rather than as a list marker:
+   WeasyPrint can draw custom list markers with the wrong glyph in PDFs. */
+ul { list-style: none; }
+ul > li { position: relative; }
+ul > li::before {
+  content: "–";
+  position: absolute;
+  left: -1.1em;
+  color: var(--muted);
+}
+
+dt { font-style: italic; }
+dd { margin: 0 0 0.5em 1.5em; }
+
+/* ---------- Quotations and rules ---------- */
+
+blockquote {
+  margin-left: 1.5em;
+  margin-right: 1.5em;
+  font-size: 0.95em;
+}
+blockquote p + p { text-indent: 1.5em; }
+
+/* A section break as three spaced asterisks. */
+hr {
+  border: 0;
+  margin: var(--lh) 0;
+  text-align: center;
+  line-height: 1;
+}
+hr::after {
+  content: "*\2003*\2003*";
+  color: var(--muted);
+}
+
+/* ---------- Code blocks ---------- */
+
+pre {
+  font-family: var(--mono);
+  font-size: 0.75em;
+  line-height: 1.5;
+  background: var(--tint);
+  padding: 0.75em 1em;
+  overflow-x: auto;
+  break-inside: avoid;
+}
+pre code { font-size: 1em; padding: 0; background: none; }
+
+/* ---------- Tables: horizontal rules only, as in booktabs ---------- */
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.9em;
+  font-variant-numeric: lining-nums tabular-nums;
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+  break-inside: avoid;
+}
+th, td {
+  padding: 0.35em 0.75em 0.35em 0;
+  text-align: left;
+  vertical-align: top;
+}
+th:last-child, td:last-child { padding-right: 0; }
+thead th {
+  font-weight: 400;
+  font-style: italic;
+  border-bottom: 0.75px solid var(--ink);
+}
+
+/* ---------- Images ---------- */
+
+img { display: block; max-width: 100%; height: auto; }
+
+/* ---------- Footnotes (Python-Markdown) ---------- */
+
+sup, sub { line-height: 0; }
+.footnote-ref {
+  text-decoration: none;
+  color: var(--rubric);
+  font-variant-numeric: lining-nums;
+  padding-left: 0.05em;
+}
+.footnote {
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.footnote hr {
+  width: 6em;
+  border-top: 0.75px solid var(--rule);
+  margin: 0 0 0.75em;
+}
+.footnote hr::after { content: none; }
+.footnote ol { padding-left: 1.2em; margin: 0; }
+.footnote li::marker { color: var(--rubric); }
+.footnote-backref { text-decoration: none; color: var(--rubric); }
+
+/* ---------- Print and PDF ---------- */
+
+@page {
+  margin: 24mm 26mm 28mm;
+  @bottom-center {
+    content: counter(page);
+    font-family: "EB Garamond", "Libertinus Serif", "Noto Serif", Georgia, serif;
+    font-size: 10pt;
+    font-variant-numeric: oldstyle-nums;
+    color: #6e665f;
+  }
+}
+@page :first {
+  @bottom-center { content: none; }
+}
+
+@media print {
+  html { font-size: 11.5pt; background: none; }
+  body { max-width: none; padding: 0; }
+  p, li, blockquote { orphans: 3; widows: 3; }
+  a:hover { color: inherit; }
+}

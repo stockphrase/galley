@@ -1,0 +1,167 @@
+/*
+ * Flexoki Notes Light — a preview stylesheet for mdpreview
+ * Colours from Flexoki by Steph Ango, https://stephango.com/flexoki (MIT)
+ *
+ * Screen-style notes in Fira Sans, ink on warm paper.
+ * Fonts: Fira Sans and Fira Mono (both ship with Pop!_OS).
+ */
+
+:root {
+  --bg: #FFFCF0;
+  --bg2: #F2F0E5;
+  --ui: #E6E4D9;
+  --ui2: #DAD8CE;
+  --ui3: #CECDC3;
+  --tx3: #B7B5AC;
+  --tx2: #6F6E69;
+  --tx: #100F0F;
+  --accent: #24837B;
+  --note: #BC5215;
+  --text-font: "Fira Sans", "Noto Sans", "DejaVu Sans", sans-serif;
+  --mono: "Fira Mono", "DejaVu Sans Mono", monospace;
+}
+
+/* ---------- Page and text block ---------- */
+
+html { font-size: 17px; background: var(--bg); }
+
+body {
+  max-width: 36em;
+  margin: 0 auto;
+  padding: 3em 1.5em 5em;
+  color: var(--tx);
+  font-family: var(--text-font);
+  font-size: 1rem;
+  line-height: 1.6;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  overflow-wrap: break-word;
+}
+
+/* Screen paragraphs: spaced, not indented. */
+p { margin: 0 0 1em; }
+ul, ol, dl, blockquote, pre, table, figure, img, .footnote { margin: 0 0 1em; }
+
+/* ---------- Headings ---------- */
+
+h1, h2, h3, h4, h5, h6 {
+  font-weight: 600;
+  line-height: 1.25;
+  hyphens: manual;
+  -webkit-hyphens: manual;
+  break-after: avoid;
+}
+h1 { font-size: 2.1em; letter-spacing: -0.015em; margin: 0 0 0.8em; }
+h2 { font-size: 1.4em; letter-spacing: -0.01em; margin: 2em 0 0.5em; }
+h3 { font-size: 1.1em; margin: 1.6em 0 0.4em; }
+h4, h5, h6 { font-size: 1em; color: var(--tx2); margin: 1.4em 0 0.3em; }
+
+/* ---------- Inline ---------- */
+
+a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: var(--ui3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+a:hover { text-decoration-color: var(--accent); }
+strong { font-weight: 600; }
+code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: var(--bg2);
+  border: 1px solid var(--ui);
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+  hyphens: none;
+}
+
+/* ---------- Lists, quotes, rules ---------- */
+
+ul, ol { padding-left: 1.4em; }
+li { margin-bottom: 0.3em; }
+li > ul, li > ol { margin: 0.3em 0 0; }
+li > p { margin-bottom: 0.4em; }
+li::marker { color: var(--tx2); }
+dt { font-weight: 600; }
+dd { margin: 0 0 0.6em 1.4em; }
+
+blockquote {
+  margin-left: 0;
+  padding-left: 1em;
+  border-left: 3px solid var(--ui2);
+  color: var(--tx2);
+}
+
+hr { border: 0; border-top: 1px solid var(--ui2); margin: 2em 0; }
+
+/* ---------- Code blocks and tables ---------- */
+
+pre {
+  font-family: var(--mono);
+  font-size: 0.85em;
+  line-height: 1.5;
+  background: var(--bg2);
+  border: 1px solid var(--ui);
+  border-radius: 4px;
+  padding: 0.8em 1em;
+  overflow-x: auto;
+  break-inside: avoid;
+}
+pre code { font-size: 1em; padding: 0; background: none; border: 0; }
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+  break-inside: avoid;
+}
+th, td { padding: 0.45em 0.8em; text-align: left; vertical-align: top; border-bottom: 1px solid var(--ui); }
+thead th { font-weight: 600; background: var(--bg2); border-bottom: 1px solid var(--ui3); }
+
+img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+
+/* ---------- Footnotes ---------- */
+
+sup, sub { line-height: 0; }
+.footnote-ref { text-decoration: none; color: var(--note); font-weight: 600; padding-left: 0.1em; }
+.footnote { font-size: 0.88em; color: var(--tx2); }
+.footnote hr { width: 5em; margin: 2em 0 1em; }
+.footnote ol { padding-left: 1.4em; }
+.footnote-backref { text-decoration: none; color: var(--note); }
+
+/* ---------- Print and PDF ---------- */
+
+@page {
+  margin: 24mm 26mm 28mm;
+  @bottom-center {
+    content: counter(page);
+    font-family: "Fira Sans", "Noto Sans", "DejaVu Sans", sans-serif;
+    font-size: 9.5pt;
+    color: #6F6E69;
+  }
+}
+@page :first { @bottom-center { content: none; } }
+
+@media print {
+  /* PDFs always use the light palette on white paper. */
+  :root {
+    --bg: #FFFCF0;
+    --bg2: #F2F0E5;
+    --ui: #E6E4D9;
+    --ui2: #DAD8CE;
+    --ui3: #CECDC3;
+    --tx3: #B7B5AC;
+    --tx2: #6F6E69;
+    --tx: #100F0F;
+    --accent: #24837B;
+    --note: #BC5215;
+  }
+  html { font-size: 10.5pt; background: none; }
+  body { max-width: none; padding: 0; }
+  p, li, blockquote { orphans: 3; widows: 3; }
+}

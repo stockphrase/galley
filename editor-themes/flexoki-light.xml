@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Based on Flexoki by Steph Ango, https://stephango.com/flexoki (MIT) -->
+<style-scheme id="flexoki-light" name="Flexoki Light" version="1.0">
+  <author>Adapted from Flexoki by Steph Ango</author>
+  <description>Inky colours on warm paper.</description>
+
+  <color name="bg" value="#FFFCF0"/>
+  <color name="bg2" value="#F2F0E5"/>
+  <color name="ui" value="#E6E4D9"/>
+  <color name="ui2" value="#DAD8CE"/>
+  <color name="ui3" value="#CECDC3"/>
+  <color name="tx3" value="#B7B5AC"/>
+  <color name="tx2" value="#6F6E69"/>
+  <color name="tx" value="#100F0F"/>
+  <color name="sel" value="#C6DDE8"/>
+  <color name="find" value="#F6E2A0"/>
+  <color name="re" value="#AF3029"/>
+  <color name="orr" value="#BC5215"/>
+  <color name="ye" value="#AD8301"/>
+  <color name="gr" value="#66800B"/>
+  <color name="cy" value="#24837B"/>
+  <color name="bl" value="#205EA6"/>
+  <color name="pu" value="#5E409D"/>
+  <color name="ma" value="#A02F6F"/>
+
+  <style name="text" foreground="tx" background="bg"/>
+  <style name="selection" background="sel"/>
+  <style name="selection-unfocused" background="ui2"/>
+  <style name="cursor" foreground="tx"/>
+  <style name="current-line" background="bg2"/>
+  <style name="line-numbers" foreground="tx3" background="bg"/>
+  <style name="current-line-number" foreground="tx2" background="bg2"/>
+  <style name="right-margin" foreground="ui" background="bg2"/>
+  <style name="draw-spaces" foreground="ui3"/>
+  <style name="bracket-match" background="ui2" bold="true"/>
+  <style name="bracket-mismatch" foreground="re" underline="true"/>
+  <style name="search-match" background="find"/>
+  <style name="def:comment" foreground="tx3" italic="true"/>
+  <style name="def:doc-comment" foreground="tx3" italic="true"/>
+  <style name="def:operator" foreground="tx2"/>
+  <style name="def:error" foreground="re" underline="true"/>
+  <style name="def:warning" foreground="orr"/>
+  <style name="def:note" foreground="ye" bold="true"/>
+  <style name="def:preprocessor" foreground="re"/>
+  <style name="def:function" foreground="orr"/>
+  <style name="def:constant" foreground="ye"/>
+  <style name="def:boolean" foreground="ye"/>
+  <style name="def:keyword" foreground="gr"/>
+  <style name="def:statement" foreground="gr"/>
+  <style name="def:type" foreground="ye"/>
+  <style name="def:string" foreground="cy"/>
+  <style name="def:character" foreground="cy"/>
+  <style name="def:identifier" foreground="bl"/>
+  <style name="def:number" foreground="pu"/>
+  <style name="def:builtin" foreground="ma"/>
+  <style name="def:special-char" foreground="ma"/>
+  <style name="def:shebang" foreground="tx2" bold="true"/>
+  <style name="def:net-address" foreground="cy" underline="true"/>
+  <style name="def:underlined" foreground="tx3" underline="true"/>
+  <style name="def:insertion" foreground="gr"/>
+  <style name="def:deletion" foreground="re" strikethrough="true"/>
+  <style name="def:heading" foreground="orr" bold="true"/>
+  <style name="def:emphasis" italic="true"/>
+  <style name="def:strong-emphasis" bold="true"/>
+  <style name="def:link-text" foreground="cy"/>
+  <style name="def:link-symbol" foreground="tx2"/>
+  <style name="def:link-destination" foreground="tx3" underline="true"/>
+  <style name="def:inline-code" foreground="bl"/>
+  <style name="def:preformatted-section" foreground="bl"/>
+  <style name="def:list-marker" foreground="ye" bold="true"/>
+  <style name="def:thematic-break" foreground="tx3"/>
+</style-scheme>

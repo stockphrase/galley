@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="ember-light" name="Ember Light" version="1.0">
+  <author>mdpreview</author>
+  <description>Markdown structure in orange, links in teal, prose in warm ink on near-white.</description>
+
+  <color name="bg" value="#FCFBF9"/>
+  <color name="bg2" value="#F4F1EC"/>
+  <color name="ui" value="#E7E2DB"/>
+  <color name="ui2" value="#DDD6CD"/>
+  <color name="sel" value="#FBDCC4"/>
+  <color name="find" value="#FDE7B0"/>
+  <color name="tx" value="#2B2622"/>
+  <color name="tx_soft" value="#5B524C"/>
+  <color name="tx_strong" value="#1E1A17"/>
+  <color name="muted" value="#8A817A"/>
+  <color name="faint" value="#B8AFA7"/>
+  <color name="orange" value="#C2490C"/>
+  <color name="orange_mark" value="#E06A1B"/>
+  <color name="orange_soft" value="#E8A06A"/>
+  <color name="teal" value="#127475"/>
+  <color name="teal_soft" value="#5E8E8F"/>
+  <color name="code" value="#475569"/>
+  <color name="code_bg" value="#F1EEEA"/>
+  <color name="error" value="#B42318"/>
+
+  <style name="text" foreground="tx" background="bg"/>
+  <style name="cursor" foreground="orange_mark"/>
+  <style name="selection" background="sel"/>
+  <style name="selection-unfocused" background="ui2"/>
+  <style name="current-line" background="bg2"/>
+  <style name="line-numbers" foreground="faint" background="bg"/>
+  <style name="current-line-number" foreground="orange" background="bg2" bold="true"/>
+  <style name="right-margin" foreground="ui" background="bg2"/>
+  <style name="draw-spaces" foreground="ui2"/>
+  <style name="bracket-match" foreground="orange" background="ui" bold="true"/>
+  <style name="bracket-mismatch" foreground="error" underline="true"/>
+  <style name="search-match" background="find"/>
+  <style name="def:heading" foreground="orange" bold="true"/>
+  <style name="def:list-marker" foreground="orange_mark" bold="true"/>
+  <style name="def:shebang" foreground="orange_mark" bold="true"/>
+  <style name="def:thematic-break" foreground="orange_soft" bold="true"/>
+  <style name="def:special-char" foreground="orange_soft"/>
+  <style name="def:note" foreground="orange_soft"/>
+  <style name="def:link-text" foreground="teal"/>
+  <style name="def:link-symbol" foreground="muted" bold="true"/>
+  <style name="def:link-destination" foreground="teal_soft" underline="true"/>
+  <style name="def:underlined" foreground="teal_soft" underline="true"/>
+  <style name="def:net-address" foreground="teal_soft" underline="true"/>
+  <style name="def:preprocessor" foreground="teal_soft"/>
+  <style name="def:emphasis" foreground="tx_soft" italic="true"/>
+  <style name="def:strong-emphasis" foreground="tx_strong" bold="true"/>
+  <style name="def:inline-code" foreground="code" background="code_bg"/>
+  <style name="def:preformatted-section" foreground="code" background="code_bg"/>
+  <style name="def:comment" foreground="faint" italic="true"/>
+  <style name="def:doc-comment" foreground="faint" italic="true"/>
+  <style name="def:keyword" foreground="orange" bold="true"/>
+  <style name="def:statement" foreground="orange"/>
+  <style name="def:type" foreground="code" bold="true"/>
+  <style name="def:function" foreground="tx_strong" bold="true"/>
+  <style name="def:string" foreground="teal"/>
+  <style name="def:character" foreground="teal"/>
+  <style name="def:constant" foreground="orange_soft"/>
+  <style name="def:number" foreground="orange_soft"/>
+  <style name="def:boolean" foreground="orange_soft"/>
+  <style name="def:builtin" foreground="code"/>
+  <style name="def:identifier" foreground="tx"/>
+  <style name="def:operator" foreground="muted"/>
+  <style name="def:error" foreground="error" underline="true"/>
+  <style name="def:warning" foreground="orange_mark"/>
+  <style name="def:insertion" foreground="teal"/>
+  <style name="def:deletion" foreground="error" strikethrough="true"/>
+</style-scheme>

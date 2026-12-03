@@ -1,0 +1,183 @@
+@import url("https://fonts.googleapis.com/css?family=Alegreya:400,400i,700|Ubuntu+Mono");
+
+html, body {
+        padding:1em;
+        margin:auto;
+        max-width:45em;
+        background:#fefefe;
+  }
+body {
+  font: 1em "Alegreya", serif;
+  color: #333;
+  line-height: 1.4;
+  text-align: left;
+  }
+header, nav, article, footer {
+  width: 700px;
+  margin:0 auto;
+  }
+article {
+  margin-top: 4em;
+  margin-bottom: 4em;
+  min-height: 400px;
+  }
+footer {
+  margin-bottom:50px;
+  }
+video {
+  margin: 2em 0;
+  border:1px solid #ddd;
+  }
+
+ img {
+    max-width: 90% !important;
+    padding-bottom: 20px;
+  }
+
+
+nav {
+  font-size: .9em;
+  font-style: italic;
+  border-bottom: 1px solid #ddd;
+  padding: 1em 0;
+  }
+nav p {
+  margin: 0;
+  }
+
+/* Tables
+-------------------------------------------------------- */
+
+table {
+  border-collapse: collapse;
+}
+
+td, th {
+  border: 1px dotted #999;
+  padding: 0.5rem;
+  text-align: left;
+}
+
+
+/* Typography
+-------------------------------------------------------- */
+
+h1 {
+  margin-top: 1em;
+  font-weight: normal;
+  color: #dc6d1b;
+  }
+h2 {
+  margin-top:1.5em;
+  font-weight: normal;
+  color: #dc6d1b;
+  }
+h3 {
+  margin-top:1.5em;
+  font-weight: normal;
+  font-style: bold;
+  margin-top:0;
+  color: black;
+  }
+p {
+  margin-top:0;
+  -webkit-hyphens:auto;
+  hyphens:auto;
+  }
+ul {
+  list-style: none;
+  padding-left:2em;
+  }
+/* Square bullets drawn as small boxes rather than list markers:
+   WeasyPrint can draw list markers with the wrong glyph in PDFs. */
+ul > li {
+  position: relative;
+  }
+ul > li::before {
+  content: "";
+  position: absolute;
+  left: -1.1em;
+  top: 0.55em;
+  width: 0.35em;
+  height: 0.35em;
+  background: currentColor;
+  }
+ol {
+  padding-left:1.2em;
+  }
+blockquote {
+  margin-left: 1em;
+  padding-left: 1em;
+  color: #dc6d1b;
+  border-left: 2px dotted #ddd;
+  }
+code {
+  font-family: 'Ubuntu Mono', monospace;
+  font-size: .8em;
+ }
+
+  
+a {
+  color: #dc6d1b;
+  text-decoration: none;
+  }
+a:hover {
+  text-decoration: underline;
+  }
+a img {
+  border:none;
+  }
+h1 a, h1 a:hover {
+  color: #333;
+  text-decoration: none;
+  }
+hr {
+  color : #ddd;
+  height : 1px;
+  margin: 2em 0;
+  border-top : dotted 1px #ddd;
+  border-bottom : none;
+  border-left: 0;
+  border-right: 0;
+  }
+
+p#heart{
+  font-size: 2em;
+  line-height: 1;
+  text-align: center;
+  color: #ccc;
+  }
+.red {
+  color:#B50000;
+  }
+
+/* Home Page
+--------------------------- */
+
+body#index li {
+  margin-bottom: 1em;
+  }
+
+
+/* iPad
+-------------------------------------------------------- */
+@media only screen and (max-device-width: 1024px) {
+body {
+  font-size: 120%;
+  line-height: 1.4;
+  }
+} /* @iPad */
+
+/* iPhone
+-------------------------------------------------------- */
+@media only screen and (max-device-width: 480px) {
+body {
+  text-align: left;
+  }
+article, footer {
+  width: auto;
+  }
+article {
+  padding: 0 10px;
+  }
+} /* @iPhone */
