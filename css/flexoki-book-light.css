@@ -72,7 +72,7 @@ h4, h5, h6 { font-size: 1em; font-style: italic; margin: 1.5rem 0 0; }
 /* ---------- Inline ---------- */
 
 a {
-  color: inherit;
+  color: #cc6324;
   text-decoration: underline;
   text-decoration-color: var(--accent);
   text-decoration-thickness: 0.06em;
@@ -102,10 +102,16 @@ li::marker { color: var(--tx2); }
 ul { list-style: none; }
 ul > li { position: relative; }
 ul > li::before {
-  content: "–";
+  content: "";
   position: absolute;
-  left: -1.1em;
-  color: var(--tx2);
+  left: -1em;
+  top: 0.68em;
+  width: 0.28em;
+  height: 0.28em;
+  background: var(--tx2);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
 }
 dt { font-style: italic; }
 dd { margin: 0 0 0.5em 1.5em; }
@@ -115,6 +121,11 @@ blockquote p + p { text-indent: 1.5em; }
 
 hr { border: 0; margin: 1.5rem 0; text-align: center; line-height: 1; }
 hr::after { content: "*\2003*\2003*"; color: var(--tx2); }
+
+/* Tighten the gap between a small-caps heading and what follows it. */
+h3 + ul, h3 + ol, h3 + dl, h3 + pre, h3 + table, h3 + blockquote {
+  margin-top: 0.375rem;
+}
 
 /* ---------- Code blocks and tables ---------- */
 
