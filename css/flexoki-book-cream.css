@@ -128,7 +128,6 @@ hr {
   margin: 0.75rem 0;
   text-align: center;
   line-height: 1;
-  break-before: avoid; /* keep the asterism with the end of its section */
 }
 hr::after { content: "*\2003*\2003*"; color: var(--tx2); }
 
@@ -155,8 +154,10 @@ table {
   font-variant-numeric: lining-nums tabular-nums;
   border-top: 1.5px solid var(--tx);
   border-bottom: 1.5px solid var(--tx);
-  break-inside: avoid;
 }
+/* Tables may split across pages; repeat the header and keep rows whole. */
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
 th, td { padding: 0.35em 0.75em 0.35em 0; text-align: left; vertical-align: top; }
 th:last-child, td:last-child { padding-right: 0; }
 thead th { font-weight: 400; font-style: italic; border-bottom: 0.75px solid var(--tx); }
@@ -204,6 +205,6 @@ sup, sub { line-height: 0; }
   }
   html { font-size: 11.5pt; background: #FFFCF0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { max-width: none; padding: 0; }
-  p, li, blockquote { orphans: 3; widows: 3; }
+  p, li, blockquote { orphans: 2; widows: 2; }
   hr { margin: 0.5rem 0; }
 }

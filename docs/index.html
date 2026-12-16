@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Galley — Markdown with a live, typeset preview</title>
+<meta name="description" content="Galley is a small Markdown editor for Linux. Write on the left, read it typeset on the right, and export a PDF with working links and page numbers.">
+<link rel="icon" href="galley.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Fira+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Colours from the Dieter Rams set the Galley themes are built on. */
+:root {
+  --paper: #eeefe9;
+  --sheet: #f7f7f3;
+  --ink: #40341f;
+  --ink-soft: #6a5f4d;
+  --gray: #8b8178;
+  --rule: #d9cab8;
+  --orange: #f07032;
+  --orange-text: #b8501b;
+  --blue: #3b4b59;
+  --code-bg: #e4e0d6;
+  --serif: "EB Garamond", "Libertinus Serif", "Noto Serif", Georgia, serif;
+  --mono: "Fira Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #2a241a;
+    --sheet: #332c21;
+    --ink: #eeefe9;
+    --ink-soft: #cdbfae;
+    --gray: #a99e93;
+    --rule: #504736;
+    --orange: #f48226;
+    --orange-text: #f59a55;
+    --blue: #a9b8c6;
+    --code-bg: #3d3526;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+html { background: var(--paper); }
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1.1875rem;          /* 19px */
+  line-height: 1.55;
+  font-kerning: normal;
+  font-variant-numeric: oldstyle-nums;
+  text-rendering: optimizeLegibility;
+}
+a { color: inherit; text-decoration-color: var(--orange); text-decoration-thickness: 0.07em; text-underline-offset: 0.18em; }
+a:hover { color: var(--orange-text); }
+:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; border-radius: 2px; }
+code, pre, kbd { font-family: var(--mono); font-size: 0.78em; font-variant-numeric: normal; }
+code { background: var(--code-bg); padding: 0.1em 0.3em; border-radius: 3px; }
+
+.wrap { max-width: 68rem; margin: 0 auto; padding: 0 1.5rem; }
+.measure { max-width: 36rem; }
+
+/* ---------- Masthead ---------- */
+.masthead {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 1.5rem 0;
+}
+.brand { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; font-size: 1.25rem; font-weight: 500; }
+.brand img { width: 2.25rem; height: 2.25rem; }
+.masthead nav a { margin-left: 1.5rem; font-size: 1.05rem; }
+
+/* ---------- Hero ---------- */
+.hero { padding: 3rem 0 2rem; }
+.hero h1 {
+  font-size: clamp(3.5rem, 11vw, 7.5rem);
+  font-weight: 400;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  margin: 0 0 1.25rem;
+}
+.hero h1::after {                 /* the galley's orange heading line */
+  content: ""; display: block;
+  width: 1.4em; height: 0.09em; margin-top: 0.22em;
+  background: var(--orange); border-radius: 1em;
+}
+.hero p { font-size: 1.45rem; line-height: 1.4; margin: 0; max-width: 30rem; color: var(--ink-soft); }
+
+/* ---------- Live demo: the one bold thing on the page ---------- */
+.demo {
+  display: grid; grid-template-columns: 1fr 1fr;
+  margin: 2.5rem 0 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--sheet);
+}
+.demo-pane { min-width: 0; display: flex; flex-direction: column; }
+.demo-pane + .demo-pane { border-left: 1px solid var(--rule); }
+.demo-bar {
+  font-size: 0.95rem; color: var(--gray);
+  padding: 0.55rem 1.1rem; border-bottom: 1px solid var(--rule);
+}
+.demo textarea {
+  flex: 1; width: 100%; min-height: 26rem; resize: vertical;
+  border: 0; margin: 0; padding: 1.1rem;
+  background: transparent; color: var(--ink);
+  font-family: var(--mono); font-size: 0.86rem; line-height: 1.7;
+  caret-color: var(--orange);
+}
+.demo textarea:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; border-radius: 0; }
+.typeset { padding: 1.4rem 1.8rem 2rem; font-size: 1.1rem; line-height: 1.5; overflow-wrap: break-word; }
+.typeset h1, .typeset h2, .typeset h3 { font-weight: 400; line-height: 1.2; margin: 0; }
+.typeset h1 { font-size: 2em; margin-bottom: 0.6rem; }
+.typeset h2 { font-size: 1.35em; margin: 1.4rem 0 0.4rem; }
+.typeset h3 { font-size: 1em; font-variant-caps: all-small-caps; letter-spacing: 0.08em; margin: 1.2rem 0 0.2rem; }
+.typeset p { margin: 0; }
+.typeset p + p { text-indent: 1.4em; }
+.typeset ul, .typeset ol, .typeset blockquote { margin: 0.7rem 0; }
+.typeset ul, .typeset ol { padding-left: 1.4em; }
+.typeset li::marker { color: var(--gray); }
+.typeset blockquote { margin-left: 1.4em; color: var(--ink-soft); font-style: italic; }
+.demo-note { font-size: 1rem; color: var(--gray); margin: 0 0 3rem; }
+
+/* ---------- Sections ---------- */
+section { padding: 2.5rem 0; border-top: 1px solid var(--rule); }
+section h2 { font-size: 2rem; font-weight: 400; line-height: 1.15; margin: 0 0 1rem; }
+section h3 { font-size: 1.2rem; font-weight: 600; margin: 1.6rem 0 0.3rem; }
+section p { margin: 0 0 0.9rem; }
+
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0.5rem 3rem; }
+.features h3 { margin-top: 1.2rem; }
+.features p { color: var(--ink-soft); margin: 0; }
+
+ol.steps { list-style: none; counter-reset: step; padding: 0; margin: 0; }
+ol.steps > li { counter-increment: step; position: relative; padding-left: 2.6rem; margin-bottom: 1.8rem; }
+ol.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: -0.1rem;
+  font-size: 1.6rem; line-height: 1; color: var(--orange-text);
+  font-variant-numeric: lining-nums;
+}
+ol.steps h3 { margin: 0 0 0.3rem; }
+pre {
+  background: var(--code-bg); border-radius: 6px;
+  padding: 0.85rem 1rem; margin: 0.5rem 0 0;
+  overflow-x: auto; line-height: 1.6; font-size: 0.82rem;
+}
+
+table { border-collapse: collapse; width: 100%; max-width: 36rem; font-variant-numeric: lining-nums; }
+th, td { text-align: left; padding: 0.45rem 1.5rem 0.45rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 600; }
+kbd { background: var(--code-bg); padding: 0.12em 0.4em; border-radius: 3px; white-space: nowrap; }
+
+footer { padding: 2.5rem 0 3.5rem; border-top: 1px solid var(--rule); color: var(--gray); font-size: 1rem; }
+footer p { margin: 0 0 0.4rem; }
+
+@media (max-width: 760px) {
+  .demo { grid-template-columns: 1fr; }
+  .demo-pane + .demo-pane { border-left: 0; border-top: 1px solid var(--rule); }
+  .demo textarea { min-height: 18rem; }
+  .masthead nav a:not(:last-child) { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <a class="brand" href="./"><img src="galley.svg" alt="">Galley</a>
+  <nav>
+    <a href="#install">Install</a>
+    <a href="#shortcuts">Shortcuts</a>
+    <a href="https://github.com/YOUR-USERNAME/YOUR-REPO">Source on GitHub</a>
+  </nav>
+</header>
+
+<main>
+<div class="hero">
+  <h1>Galley</h1>
+  <p>A small Markdown editor for Linux. Write on the left and read it typeset on the right, in the stylesheet of your choice.</p>
+</div>
+
+<div class="demo">
+  <div class="demo-pane">
+    <div class="demo-bar"><label for="md">Markdown</label></div>
+    <textarea id="md" spellcheck="false"># Writing 3: Technical Writing
+
+This course covers *clear, usable* documentation for real readers. Attendance is **required**.
+
+Every assignment is revised at least once, because good documents are made in the second draft.
+
+## Week one
+
+- Read the assigned chapter
+- Bring a printed draft
+- Find two [sources](#install)
+
+> Writing is rewriting.
+</textarea>
+  </div>
+  <div class="demo-pane">
+    <div class="demo-bar">Preview</div>
+    <div class="typeset" id="out" aria-live="polite"></div>
+  </div>
+</div>
+<p class="demo-note">Try editing the Markdown. In Galley the preview follows your typing the same way, and jumps to wherever you’re working.</p>
+
+<section>
+  <h2>What it does</h2>
+  <div class="features">
+    <div>
+      <h3>Live, styled preview</h3>
+      <p>The preview updates as you type, uses any CSS stylesheet you choose, and scrolls to the part you’re editing.</p>
+    </div>
+    <div>
+      <h3>PDFs that work</h3>
+      <p>Export a PDF in the same style, with clickable links and footnotes, page numbers and proper page breaks.</p>
+    </div>
+    <div>
+      <h3>Markdown at your fingertips</h3>
+      <p>Shortcuts for bold, italics, links, headings, lists and quotes, plus find with highlighted matches.</p>
+    </div>
+    <div>
+      <h3>Comfortable to write in</h3>
+      <p>Spell checking, Markdown highlighting, undo, and editor themes in light and dark.</p>
+    </div>
+    <div>
+      <h3>Remembers your setup</h3>
+      <p>Your stylesheet and editor theme are kept between sessions, and recent files are a click away.</p>
+    </div>
+    <div>
+      <h3>Light on your system</h3>
+      <p>One Python file built on GTK and WebKit, which most Linux desktops already have.</p>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+  <p class="measure">These steps are for Debian, Ubuntu and Pop!_OS. Each takes a minute or less.</p>
+  <ol class="steps">
+    <li>
+      <h3>Install what Galley needs</h3>
+<pre><code>sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
+  gir1.2-gtksource-4 gir1.2-gspell-1 hunspell-en-us \
+  python3-markdown weasyprint fonts-ebgaramond</code></pre>
+    </li>
+    <li>
+      <h3>Download Galley and its icon</h3>
+<pre><code>mkdir -p ~/.local/bin ~/.local/share/icons/hicolor/scalable/apps
+curl -L -o ~/.local/bin/galley https://raw.githubusercontent.com/YOUR-USERNAME/YOUR-REPO/main/galley
+chmod +x ~/.local/bin/galley
+curl -L -o ~/.local/share/icons/hicolor/scalable/apps/galley.svg \
+  https://raw.githubusercontent.com/YOUR-USERNAME/YOUR-REPO/main/docs/galley.svg</code></pre>
+    </li>
+    <li>
+      <h3>Add it to your app menu</h3>
+<pre><code>mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/galley.desktop &lt;&lt;EOF
+[Desktop Entry]
+Type=Application
+Name=Galley
+Comment=Write Markdown with a live, typeset preview
+Exec=$HOME/.local/bin/galley %f
+Icon=galley
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+StartupWMClass=galley
+EOF
+update-desktop-database ~/.local/share/applications</code></pre>
+    </li>
+    <li>
+      <h3>Open Markdown files with Galley</h3>
+<pre><code>xdg-mime default galley.desktop text/markdown</code></pre>
+      <p>Galley now appears in your app menu, and double-clicking a <code>.md</code> file opens it.</p>
+    </li>
+  </ol>
+
+  <h3>Stylesheets and editor themes</h3>
+  <p class="measure">Save preview stylesheets anywhere you like, such as <code>~/.local/share/galley/</code>, and choose one with the Stylesheet button. Editor themes go in <code>~/.local/share/gtksourceview-4/styles/</code> and appear in the theme list the next time Galley starts.</p>
+</section>
+
+<section id="shortcuts">
+  <h2>Keyboard shortcuts</h2>
+  <table>
+    <thead><tr><th>Action</th><th>Shortcut</th></tr></thead>
+    <tbody>
+      <tr><td>Bold, italic, inline code</td><td><kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+`</kbd></td></tr>
+      <tr><td>Insert a link</td><td><kbd>Ctrl+K</kbd></td></tr>
+      <tr><td>Heading level 1 to 6, or normal text</td><td><kbd>Ctrl+1</kbd> to <kbd>Ctrl+6</kbd>, <kbd>Ctrl+0</kbd></td></tr>
+      <tr><td>Bulleted list, numbered list, quote</td><td><kbd>Ctrl+Shift+L</kbd>, <kbd>Ctrl+Shift+O</kbd>, <kbd>Ctrl+Shift+Q</kbd></td></tr>
+      <tr><td>Find, next, previous</td><td><kbd>Ctrl+F</kbd>, <kbd>F3</kbd>, <kbd>Shift+F3</kbd></td></tr>
+      <tr><td>Open, recent files, save</td><td><kbd>Ctrl+O</kbd>, <kbd>Ctrl+R</kbd>, <kbd>Ctrl+S</kbd></td></tr>
+      <tr><td>Export PDF</td><td><kbd>Ctrl+E</kbd></td></tr>
+      <tr><td>Choose stylesheet</td><td><kbd>Ctrl+Shift+Y</kbd></td></tr>
+    </tbody>
+  </table>
+</section>
+</main>
+
+<footer>
+  <p>Galley is free software. Source, issues and releases are on <a href="https://github.com/YOUR-USERNAME/YOUR-REPO">GitHub</a>.</p>
+  <p>The Flexoki stylesheets and themes use colours from <a href="https://stephango.com/flexoki">Flexoki</a> by Steph Ango.</p>
+</footer>
+
+</div>
+
+<script>
+// A tiny Markdown renderer for the demo: headings, paragraphs, lists,
+// quotes, bold, italics, code and links. Galley itself uses Python-Markdown.
+(function () {
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) =>
+      /^(https?:|#|\/|\.)/.test(u) ? `<a href="${u}">${t}</a>` : t);
+
+  function render(md) {
+    const out = [];
+    let para = [], list = null, quote = [];
+    const flush = () => {
+      if (para.length) { out.push(`<p>${inline(para.join(" "))}</p>`); para = []; }
+      if (list) { out.push(`<${list.tag}>${list.items.map(i => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null; }
+      if (quote.length) { out.push(`<blockquote><p>${inline(quote.join(" "))}</p></blockquote>`); quote = []; }
+    };
+    for (const line of md.split("\n")) {
+      let m;
+      if (!line.trim()) { flush(); continue; }
+      if ((m = line.match(/^(#{1,3})\s+(.*)/))) { flush(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); continue; }
+      if ((m = line.match(/^\s*([-*+]|\d+\.)\s+(.*)/))) {
+        const tag = /\d/.test(m[1]) ? "ol" : "ul";
+        if (!list || list.tag !== tag) { flush(); list = { tag, items: [] }; }
+        list.items.push(m[2]); continue;
+      }
+      if ((m = line.match(/^>\s?(.*)/))) { if (para.length || list) flush(); quote.push(m[1]); continue; }
+      if (list || quote.length) flush();
+      para.push(line.trim());
+    }
+    flush();
+    return out.join("\n");
+  }
+
+  const src = document.getElementById("md");
+  const dst = document.getElementById("out");
+  const update = () => { dst.innerHTML = render(src.value); };
+  src.addEventListener("input", update);
+  update();
+})();
+</script>
+</body>
+</html>
