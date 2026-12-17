@@ -5,9 +5,10 @@ Usage: galley [FILE.md] [STYLE.css]
 
 Needs GTK 3, WebKitGTK and the Python 'markdown' package. GtkSourceView 4
 is optional and adds editor themes, Markdown highlighting and undo.
-WeasyPrint is optional and gives PDFs with clickable links.
+WeasyPrint is needed for PDF export.
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -95,16 +96,28 @@ function mdpUpdate(css, html, follow) {
   if (style.textContent !== css) style.textContent = css;
   var fresh = document.createElement('div');
   fresh.innerHTML = html;
-  var path = follow ? mdpDiffPath(document.body, fresh) : null;
-  var body = document.body;
+  var body = document.body, path = null;
   if (mdpBlocksOnly(body) && mdpBlocksOnly(fresh)) {
-    // Replace only the run of top-level blocks that differ.
+    // One pass finds the run of top-level blocks that differ...
     var oldK = body.children, newK = fresh.children, start = 0;
     while (start < oldK.length && start < newK.length &&
            oldK[start].outerHTML === newK[start].outerHTML) start++;
     var endOld = oldK.length, endNew = newK.length;
     while (endOld > start && endNew > start &&
            oldK[endOld - 1].outerHTML === newK[endNew - 1].outerHTML) { endOld--; endNew--; }
+    // ...which also says where the edit was, for follow-the-edit scrolling.
+    if (follow && (start < endOld || start < endNew)) {
+      if (start < newK.length) {
+        path = [start];
+        if (start < endOld && start < endNew && oldK[start].tagName === newK[start].tagName) {
+          var inner = mdpDiffPath(oldK[start], newK[start]);
+          if (inner) path = path.concat(inner);
+        }
+      } else if (newK.length) {
+        path = [newK.length - 1];   // deleted at the end
+      }
+    }
+    // Replace only the blocks that differ.
     var anchor = endOld < oldK.length ? oldK[endOld] : null;
     for (var k = endOld - 1; k >= start; k--) oldK[k].remove();
     var moving = Array.prototype.slice.call(newK, start, endNew);
@@ -112,6 +125,7 @@ function mdpUpdate(css, html, follow) {
     moving.forEach(function (n) { frag.appendChild(n); });
     body.insertBefore(frag, anchor);
   } else {
+    if (follow) path = mdpDiffPath(body, fresh);
     body.innerHTML = html;
   }
   if (!path || !path.length) return;
@@ -148,12 +162,14 @@ class Window(Gtk.Window):
                               ("document-open-symbolic", "Open (Ctrl+O)", self.open_file),
                               ("document-save-symbolic", "Save (Ctrl+S)", self.save)]:
             self.header.pack_start(self._button(icon, tip, fn))
+        recent_btn = Gtk.Button(label="Recent ▾", tooltip_text="Open a recent file (Ctrl+R)")
+        recent_btn.connect("clicked", self.show_recent)
+        self.recent_btn = recent_btn
+        self.header.pack_start(recent_btn)
         pdf_btn = Gtk.Button(label="Export PDF", tooltip_text="Export PDF (Ctrl+E)")
         pdf_btn.connect("clicked", lambda _b: self.export_pdf())
         self.header.pack_start(pdf_btn)
-        clear_btn = Gtk.Button(label="Clear", tooltip_text="Use no stylesheet")
-        clear_btn.connect("clicked", lambda _b: self.set_css(None))
-        self.header.pack_end(clear_btn)
+        self.header.pack_start(self._format_menu())
         css_btn = Gtk.Button(label="Stylesheet…", tooltip_text="Choose CSS (Ctrl+Shift+Y)")
         css_btn.connect("clicked", lambda _b: self.choose_css())
         self.header.pack_end(css_btn)
@@ -175,8 +191,41 @@ class Window(Gtk.Window):
             Gspell.TextView.get_from_gtk_text_view(editor).basic_setup()
         self.buffer.connect("changed", self._on_text_changed)
         self.buffer.connect("modified-changed", lambda _b: self._update_title())
+        self.editor = editor
         scroller = Gtk.ScrolledWindow()
         scroller.add(editor)
+
+        # Find bar (Ctrl+F) above the editor.
+        self.search_entry = Gtk.SearchEntry(placeholder_text="Find", width_chars=28)
+        self.search_entry.connect("search-changed", self._on_search_changed)
+        self.search_entry.connect("activate", lambda _e: self.find())
+        self.search_entry.connect("next-match", lambda _e: self.find())
+        self.search_entry.connect("previous-match", lambda _e: self.find(backward=True))
+        self.search_entry.connect("key-press-event", self._on_search_key)
+        self.search_count = Gtk.Label()
+        self.search_count.get_style_context().add_class("dim-label")
+        search_box = Gtk.Box(spacing=6)
+        search_box.pack_start(self.search_entry, False, False, 0)
+        # Text arrows rather than icons, which not every icon theme has.
+        for arrow, tip, back in [("↑", "Previous (Shift+Enter)", True),
+                                 ("↓", "Next (Enter)", False)]:
+            b = Gtk.Button(label=arrow, tooltip_text=tip)
+            b.connect("clicked", lambda _b, bk=back: self.find(backward=bk))
+            search_box.pack_start(b, False, False, 0)
+        search_box.pack_start(self.search_count, False, False, 6)
+        self.search_bar = Gtk.SearchBar(show_close_button=True)
+        self.search_bar.add(search_box)
+        self.search_bar.connect_entry(self.search_entry)
+        self.search_bar.connect("notify::search-mode-enabled", self._on_search_toggled)
+        self.search_ctx = None
+        if GtkSource:
+            settings = GtkSource.SearchSettings(wrap_around=True, case_sensitive=False)
+            self.search_ctx = GtkSource.SearchContext.new(self.buffer, settings)
+            self.search_ctx.set_highlight(False)
+            self.search_ctx.connect("notify::occurrences-count", self._update_search_count)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        left.pack_start(self.search_bar, False, False, 0)
+        left.pack_start(scroller, True, True, 0)
 
         self.view = WebKit2.WebView()
         # Scripts or event handlers inside a Markdown file won't run.
@@ -185,7 +234,7 @@ class Window(Gtk.Window):
         self.view.connect("decide-policy", self._on_decide_policy)
 
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=600)
-        paned.pack1(scroller, resize=True, shrink=False)
+        paned.pack1(left, resize=True, shrink=False)
         paned.pack2(self.view, resize=True, shrink=False)
         self.add(paned)
 
@@ -195,9 +244,18 @@ class Window(Gtk.Window):
         for key, fn in [("<Control>n", self.new_file), ("<Control>o", self.open_file),
                         ("<Control>s", self.save), ("<Control><Shift>s", self.save_as),
                         ("<Control>e", self.export_pdf),
-                        ("<Control><Shift>y", self.choose_css), ("<Control>q", self.close)]:
+                        ("<Control><Shift>y", self.choose_css), ("<Control>q", self.close),
+                        ("<Control>f", self.open_search), ("F3", self.find),
+                        ("<Control>r", lambda: self.show_recent(self.recent_btn)),
+                        ("<Shift>F3", lambda: self.find(backward=True))]:
             k, mod = Gtk.accelerator_parse(key)
             accel.connect(k, mod, Gtk.AccelFlags.VISIBLE, lambda *_a, f=fn: f() or True)
+        # Formatting shortcuts only act in the editor; elsewhere (such as the
+        # find bar) the keys pass through untouched.
+        for _label, key, fn in self.format_actions_flat():
+            k, mod = Gtk.accelerator_parse(key)
+            accel.connect(k, mod, Gtk.AccelFlags.VISIBLE,
+                          lambda *_a, f=fn: bool(self.editor.is_focus() and (f() or True)))
 
         self.connect("delete-event", lambda *_a: not self.maybe_save())
         self.connect("destroy", Gtk.main_quit)
@@ -332,6 +390,7 @@ class Window(Gtk.Window):
         self.set_content(content)
         self._update_title()
         self.render()
+        self.remember_recent()
 
     def save(self):
         if not self.md_path:
@@ -346,6 +405,7 @@ class Window(Gtk.Window):
             self.error("Can’t save file", e.message)
             return False
         self.buffer.set_modified(False)
+        self.remember_recent()
         return True
 
     def save_as(self):
@@ -375,9 +435,11 @@ class Window(Gtk.Window):
         try:
             import weasyprint
         except ImportError:
-            self._export_with_webkit(path)
-        else:
-            self._export_with_weasyprint(weasyprint, path)
+            self.error("Can’t export PDF",
+                       "PDF export needs WeasyPrint. Install it with:\n"
+                       "sudo apt install weasyprint")
+            return
+        self._export_with_weasyprint(weasyprint, path)
 
     def _export_with_weasyprint(self, weasyprint, path):
         """WeasyPrint keeps hyperlinks and footnote links clickable."""
@@ -402,40 +464,325 @@ class Window(Gtk.Window):
             return
         self._flash(f"Exported {path.name}")
 
-    def _export_with_webkit(self, path):
-        """Fallback when WeasyPrint isn't installed. Links won't be clickable."""
-        # Make sure the preview shows the latest text before printing.
-        if self.render_id:
-            GLib.source_remove(self.render_id)
-            self.render_id = 0
-            self.render()
-
-        settings = Gtk.PrintSettings()
-        settings.set_printer("Print to File")
-        settings.set("output-file-format", "pdf")
-        settings.set("output-uri", path.as_uri())
-        page = Gtk.PageSetup()   # paper size from your locale; margins in inches:
-        for side in ("top", "bottom", "left", "right"):
-            getattr(page, f"set_{side}_margin")(0.75, Gtk.Unit.INCH)
-
-        op = WebKit2.PrintOperation.new(self.view)
-        op.set_print_settings(settings)
-        op.set_page_setup(page)
-        failed = []   # WebKit sends "finished" even after "failed"
-
-        def on_failed(_op, err):
-            failed.append(True)
-            self.error("Can’t export PDF", err.message)
-
-        op.connect("failed", on_failed)
-        op.connect("finished", lambda _op: failed or self._flash(
-            f"Exported {path.name} (install weasyprint for clickable links)"))
-        op.print_()
-
     def _flash(self, message):
         """Show a short message in the header bar for a few seconds."""
         self.header.set_subtitle(message)
         GLib.timeout_add_seconds(3, lambda: self._update_title() or False)
+
+    # --- Recent files ---------------------------------------------------
+    # Uses the desktop's shared list of recent files, so files opened in
+    # Galley also show up under "Recent" in Files and in Open dialogs.
+    RECENT_EXTENSIONS = (".md", ".markdown", ".txt")
+
+    def remember_recent(self):
+        if self.md_path and self.md_path.exists():
+            Gtk.RecentManager.get_default().add_item(self.md_path.as_uri())
+
+    def show_recent(self, button):
+        items = [i for i in Gtk.RecentManager.get_default().get_items()
+                 if i.get_uri().startswith("file://") and i.exists()
+                 and i.get_uri().lower().endswith(self.RECENT_EXTENSIONS)]
+        items.sort(key=lambda i: i.get_modified(), reverse=True)
+        menu = Gtk.Menu()
+        for info in items[:12]:
+            path = Gio.File.new_for_uri(info.get_uri()).get_path()
+            item = Gtk.MenuItem.new_with_label(Path(path).name)
+            item.set_tooltip_text(path)
+            item.connect("activate", lambda _i, p=path: self.maybe_save() and self.load(p))
+            menu.append(item)
+        if not items:
+            empty = Gtk.MenuItem.new_with_label("No recent files")
+            empty.set_sensitive(False)
+            menu.append(empty)
+        menu.show_all()
+        menu.attach_to_widget(button, None)
+        menu.popup_at_widget(button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
+
+    # --- Find -----------------------------------------------------------
+    def open_search(self):
+        # Start with the selected text, if it's a short single line.
+        if self.buffer.get_has_selection():
+            picked = self.buffer.get_text(*self.buffer.get_selection_bounds(), True)
+            if picked and "\n" not in picked and len(picked) < 100:
+                self.search_entry.set_text(picked)
+        self.search_bar.set_search_mode(True)
+        self.search_entry.grab_focus()
+        self.search_entry.select_region(0, -1)
+
+    def _on_search_toggled(self, bar, _pspec):
+        on = bar.get_search_mode()
+        if self.search_ctx:
+            self.search_ctx.set_highlight(on)
+        if not on:
+            self.editor.grab_focus()
+
+    def _on_search_key(self, _entry, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and \
+                event.state & Gdk.ModifierType.SHIFT_MASK:
+            self.find(backward=True)
+            return True
+        return False
+
+    def _on_search_changed(self, entry):
+        if self.search_ctx:
+            self.search_ctx.get_settings().set_search_text(entry.get_text() or None)
+        self.find(incremental=True)
+
+    def find(self, backward=False, incremental=False):
+        """Select the next (or previous) match, wrapping at the ends."""
+        text = self.search_entry.get_text()
+        if not text:
+            self._update_search_count()
+            return
+        buf = self.buffer
+        if buf.get_has_selection():
+            start, end = buf.get_selection_bounds()
+        else:
+            start = end = buf.get_iter_at_mark(buf.get_insert())
+        # While typing, search from the start of the current match so it grows.
+        origin = start if (backward or incremental) else end
+        if self.search_ctx:
+            if backward:
+                found, m_start, m_end, _wrapped = self.search_ctx.backward(origin)
+            else:
+                found, m_start, m_end, _wrapped = self.search_ctx.forward(origin)
+        else:
+            flags = Gtk.TextSearchFlags.CASE_INSENSITIVE
+            if backward:
+                hit = (origin.backward_search(text, flags, None)
+                       or buf.get_end_iter().backward_search(text, flags, None))
+            else:
+                hit = (origin.forward_search(text, flags, None)
+                       or buf.get_start_iter().forward_search(text, flags, None))
+            found = bool(hit)
+            if found:
+                m_start, m_end = hit
+        if found:
+            buf.select_range(m_start, m_end)
+            self.editor.scroll_to_mark(buf.get_insert(), 0.2, False, 0, 0)
+        self._update_search_count()
+
+    def _update_search_count(self, *_):
+        if not self.search_entry.get_text():
+            self.search_count.set_text("")
+            return
+        if not self.search_ctx:
+            return
+        total = self.search_ctx.get_occurrences_count()
+        if total < 0:   # still counting
+            return
+        if total == 0:
+            self.search_count.set_text("No matches")
+            return
+        pos = -1
+        if self.buffer.get_has_selection():
+            pos = self.search_ctx.get_occurrence_position(*self.buffer.get_selection_bounds())
+        self.search_count.set_text(f"{pos} of {total}" if pos > 0 else f"{total} matches")
+
+    # --- Formatting -----------------------------------------------------
+    def format_actions(self):
+        """(menu label, shortcut, action); None marks a separator."""
+        return [
+            ("Bold", "<Control>b", lambda: self.toggle_wrap("**")),
+            ("Italic", "<Control>i", lambda: self.toggle_wrap("*")),
+            ("Inline code", "<Control>grave", lambda: self.toggle_wrap("`")),
+            ("Link", "<Control>k", self.insert_link),
+            None,
+            *[(f"Heading {n}", f"<Control>{n}", lambda n=n: self.set_heading(n))
+              for n in range(1, 7)],
+            ("Normal text", "<Control>0", lambda: self.set_heading(0)),
+            None,
+            ("Bulleted list", "<Control><Shift>l", lambda: self.toggle_list("bullet")),
+            ("Numbered list", "<Control><Shift>o", lambda: self.toggle_list("number")),
+            ("Block quote", "<Control><Shift>q", self.toggle_quote),
+        ]
+
+    def format_actions_flat(self):
+        return [a for a in self.format_actions() if a]
+
+    def _format_menu(self):
+        menu = Gtk.Menu()
+        for action in self.format_actions():
+            if action is None:
+                menu.append(Gtk.SeparatorMenuItem())
+                continue
+            label, key, fn = action
+            item = Gtk.MenuItem.new_with_label(label)
+            k, mod = Gtk.accelerator_parse(key)
+            item.get_child().set_accel(k, mod)   # shows the shortcut in the menu
+            item.connect("activate", lambda _i, f=fn: f())
+            menu.append(item)
+        menu.show_all()
+        button = Gtk.MenuButton(label="Format", popup=menu, tooltip_text="Markdown formatting")
+        return button
+
+    def _target_range(self):
+        """The selection, or else the word at the cursor (may be empty)."""
+        buf = self.buffer
+        if buf.get_has_selection():
+            return buf.get_selection_bounds()
+        start = buf.get_iter_at_mark(buf.get_insert())
+        end = start.copy()
+        if (start.inside_word() or start.ends_word()) and not start.starts_word():
+            start.backward_word_start()
+        if end.inside_word() and not end.ends_word():
+            end.forward_word_end()
+        return start, end
+
+    @staticmethod
+    def _run_length(it, ch, backward):
+        """How many `ch` characters sit directly before/after `it`."""
+        it, n = it.copy(), 0
+        while True:
+            if backward:
+                if not it.backward_char() or it.get_char() != ch:
+                    return n
+                n += 1
+            else:
+                if it.get_char() != ch:
+                    return n
+                n += 1
+                if not it.forward_char():
+                    return n
+
+    def toggle_wrap(self, marker):
+        """Wrap the selection (or word) in `marker`, or remove it if present."""
+        buf = self.buffer
+        start, end = self._target_range()
+        ch, n = marker[0], len(marker)
+        if start.equal(end):
+            # Nothing to wrap: insert a pair of markers with the cursor between.
+            buf.begin_user_action()
+            buf.insert(start, marker * 2)
+            buf.end_user_action()
+            cursor = buf.get_iter_at_mark(buf.get_insert())
+            cursor.backward_chars(n)
+            buf.place_cursor(cursor)
+            return
+
+        def present(before, after):
+            least = min(before, after)
+            if ch != "*":
+                return least >= n
+            # One star is italic, two bold, three both.
+            return least in (1, 3) if n == 1 else least >= 2
+
+        text = buf.get_text(start, end, True)
+        lead = len(text) - len(text.lstrip(ch))
+        trail = len(text) - len(text.rstrip(ch))
+        start_mark = buf.create_mark(None, start, False)
+        end_mark = buf.create_mark(None, end, True)
+        it = buf.get_iter_at_mark
+        buf.begin_user_action()
+        if len(text) > 2 * n and present(lead, trail):
+            # The markers are inside the selection: remove them.
+            e = it(end_mark); e2 = e.copy(); e2.backward_chars(n); buf.delete(e2, e)
+            s = it(start_mark); s2 = s.copy(); s2.forward_chars(n); buf.delete(s, s2)
+        elif present(self._run_length(start, ch, True), self._run_length(end, ch, False)):
+            # The markers are just outside it: remove them.
+            e = it(end_mark); e2 = e.copy(); e2.forward_chars(n); buf.delete(e, e2)
+            s = it(start_mark); s2 = s.copy(); s2.backward_chars(n); buf.delete(s2, s)
+        else:
+            buf.insert(it(end_mark), marker)
+            buf.insert(it(start_mark), marker)
+        buf.end_user_action()
+        buf.select_range(it(start_mark), it(end_mark))
+        buf.delete_mark(start_mark)
+        buf.delete_mark(end_mark)
+
+    def insert_link(self):
+        """Turn the selection into [text](url), selecting the part to fill in."""
+        buf = self.buffer
+        if buf.get_has_selection():
+            start, end = buf.get_selection_bounds()
+            text = buf.get_text(start, end, True)
+        else:
+            start = end = buf.get_iter_at_mark(buf.get_insert())
+            text = ""
+        is_url = re.match(r"(https?://|www\.)\S+$", text)
+        label, url = ("", text) if is_url else (text or "text", "url")
+        buf.begin_user_action()
+        mark = buf.create_mark(None, start, True)
+        buf.delete(start, end)
+        buf.insert(buf.get_iter_at_mark(mark), f"[{label}]({url})")
+        buf.end_user_action()
+        # Select "url" to type over, or put the cursor in the empty [].
+        a = buf.get_iter_at_mark(mark)
+        if is_url:
+            a.forward_char()
+            buf.place_cursor(a)
+        else:
+            a.forward_chars(len(label) + 3)
+            b = a.copy(); b.forward_chars(len(url))
+            buf.select_range(a, b)
+        buf.delete_mark(mark)
+
+    def _selected_lines(self):
+        buf = self.buffer
+        if buf.get_has_selection():
+            start, end = buf.get_selection_bounds()
+        else:
+            start = end = buf.get_iter_at_mark(buf.get_insert())
+        first, last = start.get_line(), end.get_line()
+        if last > first and end.starts_line():
+            last -= 1   # a selection ending at the start of a line excludes it
+        return range(first, last + 1)
+
+    def _line(self, n):
+        start = self.buffer.get_iter_at_line(n)
+        end = start.copy()
+        if not end.ends_line():
+            end.forward_to_line_end()
+        return start, self.buffer.get_text(start, end, True)
+
+    def _replace_prefix(self, n, old_len, new):
+        """Replace the first `old_len` characters of line `n` with `new`."""
+        start, _text = self._line(n)
+        stop = start.copy()
+        stop.forward_chars(old_len)
+        self.buffer.delete(start, stop)
+        self.buffer.insert(self.buffer.get_iter_at_line(n), new)
+
+    def set_heading(self, level):
+        self.buffer.begin_user_action()
+        for n in self._selected_lines():
+            _start, text = self._line(n)
+            old = re.match(r"#{1,6}[ \t]+|#{1,6}$", text)
+            self._replace_prefix(n, len(old.group()) if old else 0,
+                                 "#" * level + " " if level else "")
+        self.buffer.end_user_action()
+
+    LIST_PREFIX = re.compile(r"([ \t]*)([-*+]|\d+[.)])[ \t]+")
+
+    def toggle_list(self, kind):
+        lines = self._selected_lines()
+        wanted = r"[-*+]" if kind == "bullet" else r"\d+[.)]"
+        texts = [self._line(n)[1] for n in lines]
+        has = [re.match(r"[ \t]*" + wanted + r"[ \t]+", t) for t in texts]
+        self.buffer.begin_user_action()
+        for i, (n, text) in enumerate(zip(lines, texts)):
+            m = self.LIST_PREFIX.match(text)
+            indent = m.group(1) if m else re.match(r"[ \t]*", text).group()
+            old_len = len(m.group()) if m else len(indent)
+            if all(has):
+                new = indent                       # every line had it: remove
+            else:
+                new = indent + ("- " if kind == "bullet" else f"{i + 1}. ")
+            self._replace_prefix(n, old_len, new)
+        self.buffer.end_user_action()
+
+    def toggle_quote(self):
+        lines = self._selected_lines()
+        texts = [self._line(n)[1] for n in lines]
+        quoted = all(t.startswith(">") for t in texts)
+        self.buffer.begin_user_action()
+        for n, text in zip(lines, texts):
+            if quoted:
+                old = re.match(r">[ \t]?", text)
+                self._replace_prefix(n, len(old.group()), "")
+            else:
+                self._replace_prefix(n, 0, "> ")
+        self.buffer.end_user_action()
 
     # --- Stylesheet -----------------------------------------------------
     def choose_css(self):
@@ -492,6 +839,9 @@ class Window(Gtk.Window):
         return False
 
     def render(self):
+        if self.render_id:   # this update supersedes any scheduled one
+            GLib.source_remove(self.render_id)
+            self.render_id = 0
         folder = self.md_path.parent if self.md_path else Path.cwd()
         base = folder.as_uri() + "/"
         if base != self.base_uri:
@@ -549,6 +899,7 @@ def main():
     # Lets the desktop match the window to galley.desktop (dock icon, etc.).
     GLib.set_prgname("galley")
     GLib.set_application_name("Galley")
+    Gtk.Window.set_default_icon_name("galley")
     args = sys.argv[1:]
     win = Window(args[0] if args else None, args[1] if len(args) > 1 else None)
     win.show_all()
