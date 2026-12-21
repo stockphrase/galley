@@ -6,7 +6,7 @@
 
 <p align="center">
   A small Markdown editor for Linux with a live, typeset preview.<br>
-  <a href="https://YOUR-USERNAME.github.io/YOUR-REPO/">Website</a>
+  <a href="https://stockphrase.github.io/galley/">Website</a>
 </p>
 
 ---
@@ -51,10 +51,10 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
 
 ```bash
 mkdir -p ~/.local/bin ~/.local/share/icons/hicolor/scalable/apps
-curl -L -o ~/.local/bin/galley https://raw.githubusercontent.com/YOUR-USERNAME/YOUR-REPO/main/galley
+curl -L -o ~/.local/bin/galley https://raw.githubusercontent.com/stockphrase/galley/main/galley
 chmod +x ~/.local/bin/galley
 curl -L -o ~/.local/share/icons/hicolor/scalable/apps/galley.svg \
-  https://raw.githubusercontent.com/YOUR-USERNAME/YOUR-REPO/main/docs/galley.svg
+  https://raw.githubusercontent.com/stockphrase/galley/main/docs/galley.svg
 ```
 
 If `~/.local/bin` isn't on your `PATH`, add it:

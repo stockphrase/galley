@@ -172,7 +172,7 @@ footer p { margin: 0 0 0.4rem; }
   <nav>
     <a href="#install">Install</a>
     <a href="#shortcuts">Shortcuts</a>
-    <a href="https://github.com/YOUR-USERNAME/YOUR-REPO">Source on GitHub</a>
+    <a href="https://github.com/stockphrase/galley">Source on GitHub</a>
   </nav>
 </header>
 
@@ -245,15 +245,15 @@ Every assignment is revised at least once, because good documents are made in th
       <h3>Install what Galley needs</h3>
 <pre><code>sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
   gir1.2-gtksource-4 gir1.2-gspell-1 hunspell-en-us \
-  python3-markdown weasyprint fonts-ebgaramond</code></pre>
+  python3-markdown python3-yaml weasyprint fonts-ebgaramond</code></pre>
     </li>
     <li>
       <h3>Download Galley and its icon</h3>
 <pre><code>mkdir -p ~/.local/bin ~/.local/share/icons/hicolor/scalable/apps
-curl -L -o ~/.local/bin/galley https://raw.githubusercontent.com/YOUR-USERNAME/YOUR-REPO/main/galley
+curl -L -o ~/.local/bin/galley https://raw.githubusercontent.com/stockphrase/galley/main/galley
 chmod +x ~/.local/bin/galley
 curl -L -o ~/.local/share/icons/hicolor/scalable/apps/galley.svg \
-  https://raw.githubusercontent.com/YOUR-USERNAME/YOUR-REPO/main/docs/galley.svg</code></pre>
+  https://raw.githubusercontent.com/stockphrase/galley/main/docs/galley.svg</code></pre>
     </li>
     <li>
       <h3>Add it to your app menu</h3>
@@ -263,7 +263,7 @@ cat > ~/.local/share/applications/galley.desktop &lt;&lt;EOF
 Type=Application
 Name=Galley
 Comment=Write Markdown with a live, typeset preview
-Exec=$HOME/.local/bin/galley %f
+Exec=$HOME/.local/bin/galley %F
 Icon=galley
 Terminal=false
 Categories=Utility;TextEditor;
@@ -302,7 +302,7 @@ update-desktop-database ~/.local/share/applications</code></pre>
 </main>
 
 <footer>
-  <p>Galley is free software. Source, issues and releases are on <a href="https://github.com/YOUR-USERNAME/YOUR-REPO">GitHub</a>.</p>
+  <p>Galley is free software. Source, issues and releases are on <a href="https://github.com/stockphrase/galley">GitHub</a>.</p>
   <p>The Flexoki stylesheets and themes use colours from <a href="https://stephango.com/flexoki">Flexoki</a> by Steph Ango.</p>
 </footer>
 
