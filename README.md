@@ -155,6 +155,6 @@ The preview and the PDF use your stylesheet's screen and print rules respectivel
 
 ## License
 
-Galley is released under the [LICENSE-NAME](LICENSE) license.
+Galley is released under the MIT license.
 
 The Flexoki stylesheets and themes use colors from [Flexoki](https://stephango.com/flexoki) by Steph Ango, used under the MIT license.
