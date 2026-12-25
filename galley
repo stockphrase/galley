@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Galley - a tiny Markdown editor with a live, CSS-styled preview.
 
-Usage: galley [FILE.md] [STYLE.css]
+Usage: galley [FILE.md ...] [STYLE.css]
 
 Needs GTK 3, WebKitGTK and the Python 'markdown' package. GtkSourceView 4
 is optional and adds editor themes, Markdown highlighting and undo.
 WeasyPrint is needed for PDF export.
 """
+import html
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -15,11 +17,12 @@ from pathlib import Path
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
+gi.require_version("Pango", "1.0")
 try:
     gi.require_version("WebKit2", "4.1")
 except ValueError:
     gi.require_version("WebKit2", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, WebKit2
 
 # GtkSourceView adds editor color themes, Markdown highlighting and undo.
 # Without it the program still works, with a plain editor.
@@ -62,6 +65,11 @@ def save_settings(settings):
 
 # The preview page is loaded once; after that only its contents are swapped
 # in with JavaScript, so the scroll position stays put while you type.
+PAGE_URI = "file:///"
+
+# Inside a Flatpak, Galley goes by its app ID, so the desktop can match the
+# window to its launcher and icon. Installed directly, it's plain "galley".
+APP_ID = os.environ.get("FLATPAK_ID", "galley")
 EMPTY_PAGE = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
               '<style id="mdp-style"></style></head><body></body></html>')
 
@@ -90,13 +98,34 @@ function mdpBlocksOnly(el) {
     if (n.nodeType !== 1 && !(n.nodeType === 3 && !n.data.trim())) return false;
   return true;
 }
-function mdpUpdate(css, html, follow) {
+// Point relative links and images at the current file's folder.
+function mdpResolve(root, base) {
+  root.querySelectorAll('[src],[href]').forEach(function (el) {
+    ['src', 'href'].forEach(function (attr) {
+      var v = el.getAttribute(attr);
+      if (v && v.charAt(0) !== '#' && !/^[a-z][a-z0-9+.-]*:/i.test(v)) {
+        try { el.setAttribute(attr, new URL(v, base).href); } catch (e) {}
+      }
+    });
+  });
+}
+function mdpUpdate(css, html, follow, doc, base) {
   // Restyling the whole page is slow, so only do it when the CSS changed.
   var style = document.getElementById('mdp-style');
   if (style.textContent !== css) style.textContent = css;
   var fresh = document.createElement('div');
   fresh.innerHTML = html;
+  mdpResolve(fresh, base);
   var body = document.body, path = null;
+  // Switching tabs: show the other file where you last left it.
+  var scrolls = window.mdpScrolls || (window.mdpScrolls = {});
+  if (window.mdpDoc !== doc) {
+    if (window.mdpDoc !== undefined) scrolls[window.mdpDoc] = window.scrollY;
+    window.mdpDoc = doc;
+    body.innerHTML = fresh.innerHTML;
+    window.scrollTo(0, scrolls[doc] || 0);
+    return;
+  }
   if (mdpBlocksOnly(body) && mdpBlocksOnly(fresh)) {
     // One pass finds the run of top-level blocks that differ...
     var oldK = body.children, newK = fresh.children, start = 0;
@@ -137,44 +166,123 @@ function mdpUpdate(css, html, follow) {
 """
 
 
+try:
+    import yaml   # PyYAML (python3-yaml); a simple fallback reader is used without it
+except ImportError:
+    yaml = None
+
+# YAML front matter: a block between --- lines at the very top of the file.
+FRONT_MATTER = re.compile(r"\A\ufeff?---[ \t]*\n(.*?)^(?:---|\.\.\.)[ \t]*$\n?",
+                          re.DOTALL | re.MULTILINE)
+
+
+def _simple_yaml(block):
+    """Read `key: value` lines and `- item` lists, for when PyYAML is missing."""
+    data, last = {}, None
+    for line in block.splitlines():
+        item = re.match(r"\s+-\s+(.*)", line)
+        pair = re.match(r"([A-Za-z_][\w-]*)\s*:\s*(.*)", line)
+        if item and last:
+            if not isinstance(data[last], list):
+                data[last] = [data[last]] if data[last] else []
+            data[last].append(item.group(1).strip().strip("\"'"))
+        elif pair:
+            last = pair.group(1)
+            data[last] = pair.group(2).strip().strip("\"'")
+    return data
+
+
+def split_front_matter(text):
+    """Return (metadata, body). Without front matter, metadata is empty."""
+    m = FRONT_MATTER.match(text)
+    if not m:
+        return {}, text
+    try:
+        meta = yaml.safe_load(m.group(1)) if yaml else None
+    except Exception:   # e.g. an unquoted "title: Part 1: Intro"
+        meta = None
+    if not isinstance(meta, dict):
+        # Fall back to reading simple key: value lines. If there are none,
+        # this wasn't front matter after all, just a rule at the top.
+        meta = _simple_yaml(m.group(1))
+    if not meta:
+        return {}, text
+    return meta, text[m.end():]
+
+
+def meta_text(value):
+    """A metadata value as plain text (lists are joined with commas)."""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(meta_text(v) for v in value)
+    return "" if value is None else str(value)
+
+
+def title_block(meta):
+    """Title, subtitle, author and date, laid out the way pandoc does."""
+    parts = []
+    if meta.get("title"):
+        parts.append(f'<h1 class="title">{html.escape(meta_text(meta["title"]))}</h1>')
+    if meta.get("subtitle"):
+        parts.append(f'<p class="subtitle">{html.escape(meta_text(meta["subtitle"]))}</p>')
+    authors = meta.get("author")
+    for a in authors if isinstance(authors, list) else ([authors] if authors else []):
+        parts.append(f'<p class="author">{html.escape(meta_text(a))}</p>')
+    if meta.get("date"):
+        parts.append(f'<p class="date">{html.escape(meta_text(meta["date"]))}</p>')
+    return f'<header id="title-block-header">{"".join(parts)}</header>\n' if parts else ""
+
+
 def md_to_html(text):
-    if markdown:
-        return markdown.markdown(text, extensions=["extra", "sane_lists"])
-    return "<p>Install the Python <code>markdown</code> package (python3-markdown).</p>"
+    if not markdown:
+        return "<p>Install the Python <code>markdown</code> package (python3-markdown).</p>"
+    meta, body = split_front_matter(text)
+    # smarty: curly quotes, en and em dashes, and ellipses in the output only.
+    return title_block(meta) + markdown.markdown(body, extensions=["extra", "sane_lists", "smarty"])
 
 
-class Window(Gtk.Window):
-    def __init__(self, md_path=None, css_path=None):
-        super().__init__(default_width=1200, default_height=800)
-        self.md_path = None
-        self.css_path = None
-        self.css_monitor = None
-        self.base_uri = None
-        self.page_ready = False
-        self.render_id = 0
-        self.pending_since = 0
-        self.follow_edit = False   # next preview update came from typing
+# A word is a run of letters or digits, with inner apostrophes or hyphens
+# ("don't", "well-known"), so punctuation and Markdown marks aren't counted.
+WORD = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*")
+READING_SPEED = 238   # words per minute, a common average for adults
 
-        # Header bar with buttons.
-        self.header = Gtk.HeaderBar(show_close_button=True)
-        self.set_titlebar(self.header)
-        for icon, tip, fn in [("document-new-symbolic", "New (Ctrl+N)", self.new_file),
-                              ("document-open-symbolic", "Open (Ctrl+O)", self.open_file),
-                              ("document-save-symbolic", "Save (Ctrl+S)", self.save)]:
-            self.header.pack_start(self._button(icon, tip, fn))
-        recent_btn = Gtk.Button(label="Recent ▾", tooltip_text="Open a recent file (Ctrl+R)")
-        recent_btn.connect("clicked", self.show_recent)
-        self.recent_btn = recent_btn
-        self.header.pack_start(recent_btn)
-        pdf_btn = Gtk.Button(label="Export PDF", tooltip_text="Export PDF (Ctrl+E)")
-        pdf_btn.connect("clicked", lambda _b: self.export_pdf())
-        self.header.pack_start(pdf_btn)
-        self.header.pack_start(self._format_menu())
-        css_btn = Gtk.Button(label="Stylesheet…", tooltip_text="Choose CSS (Ctrl+Shift+Y)")
-        css_btn.connect("clicked", lambda _b: self.choose_css())
-        self.header.pack_end(css_btn)
 
-        # Editor on the left, preview on the right.
+def html_text(fragment):
+    """The document's visible text, leaving out the title block from front
+    matter and footnote reference numbers, which aren't part of the prose."""
+    fragment = re.sub(r'<header id="title-block-header">.*?</header>', " ", fragment, flags=re.S)
+    fragment = re.sub(r'<sup id="fnref[^"]*">.*?</sup>', " ", fragment, flags=re.S)
+    fragment = re.sub(r'<a class="footnote-backref"[^>]*>.*?</a>', " ", fragment, flags=re.S)
+    # Blocks end with a line break; inline tags vanish without a trace, so
+    # "<em>word</em>." stays one word followed by its full stop.
+    fragment = re.sub(r"</(?:p|h[1-6]|li|t[dh]|tr|div|blockquote|pre|d[td])>|<br\s*/?>",
+                      "\n", fragment)
+    return html.unescape(re.sub(r"<[^>]+>", "", fragment))
+
+
+def text_stats(text):
+    """(words, characters) in plain text, counting spaces between words once."""
+    return len(WORD.findall(text)), len(re.sub(r"\s+", " ", text).strip())
+
+
+def markdown_text(source):
+    """Rough visible text of a piece of Markdown, for counting a selection."""
+    source = re.sub(r"\]\([^)]*\)", " ", source)            # link and image URLs
+    return re.sub(r"[*_`#>|\[\]~]", " ", source)
+
+
+class Doc:
+    """One open file: its editor, text buffer and tab."""
+    _next_id = 0
+
+    def __init__(self, win):
+        Doc._next_id += 1
+        self.uid = Doc._next_id
+        self.path = None
+        self.disk_text = None      # the file's contents as Galley last read or wrote them
+        self.monitor = None
+        self.disk_check_id = 0
+        self.autosave_id = 0
+        self.stats = (0, 0)        # words and characters, as of the last preview update
         view_opts = dict(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                          left_margin=8, right_margin=8, top_margin=8, bottom_margin=8)
         if GtkSource:
@@ -182,20 +290,131 @@ class Window(Gtk.Window):
             lang = GtkSource.LanguageManager.get_default().get_language("markdown")
             if lang:
                 self.buffer.set_language(lang)
-            editor = GtkSource.View(buffer=self.buffer, **view_opts)
-            self.header.pack_end(self._theme_chooser())
+            if win.scheme:
+                self.buffer.set_style_scheme(win.scheme)
+            self.editor = GtkSource.View(buffer=self.buffer, **view_opts)
+            self.search_ctx = GtkSource.SearchContext.new(self.buffer, win.search_settings)
+            self.search_ctx.set_highlight(False)
+            self.search_ctx.connect("notify::occurrences-count", win._update_search_count)
         else:
             self.buffer = Gtk.TextBuffer()
-            editor = Gtk.TextView(buffer=self.buffer, **view_opts)
+            self.editor = Gtk.TextView(buffer=self.buffer, **view_opts)
+            self.search_ctx = None
+        self.editor.get_style_context().add_class("galley-editor")
         if Gspell:
-            Gspell.TextView.get_from_gtk_text_view(editor).basic_setup()
-        self.buffer.connect("changed", self._on_text_changed)
-        self.buffer.connect("modified-changed", lambda _b: self._update_title())
-        self.editor = editor
-        scroller = Gtk.ScrolledWindow()
-        scroller.add(editor)
+            Gspell.TextView.get_from_gtk_text_view(self.editor).basic_setup()
+        self.dim_tag = self.buffer.create_tag("galley-dim")   # for focus mode
+        self.buffer.connect("changed", win._on_text_changed)
+        self.buffer.connect("modified-changed", lambda _b: win._update_title())
+        self.buffer.connect("mark-set", win._on_mark_set)
+        self.editor.connect("key-press-event", win._on_editor_key)
+        self.editor.connect("size-allocate", win._on_editor_size)
+        self.scroller = Gtk.ScrolledWindow()
+        self.scroller.add(self.editor)
 
-        # Find bar (Ctrl+F) above the editor.
+        # Shown when another program changes the file.
+        self.infobar = Gtk.InfoBar(message_type=Gtk.MessageType.WARNING, revealed=False)
+        self.infobar.get_content_area().add(
+            Gtk.Label(label="This file was changed by another program.", xalign=0))
+        self.infobar.add_button("_Reload", 1)
+        self.infobar.add_button("_Keep my version", 2)
+        self.infobar.connect("response", win._on_infobar_response, self)
+
+        # The tab's page: the notice above the editor.
+        self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.page.pack_start(self.infobar, False, False, 0)
+        self.page.pack_start(self.scroller, True, True, 0)
+
+        # Tab: the file name and a close button.
+        self.label = Gtk.Label()
+        close = Gtk.Button(label="×", relief=Gtk.ReliefStyle.NONE,
+                           focus_on_click=False, tooltip_text="Close (Ctrl+W)")
+        close.connect("clicked", lambda _b: win.close_tab(self))
+        self.tab = Gtk.Box(spacing=4)
+        self.tab.pack_start(self.label, True, True, 0)
+        self.tab.pack_start(close, False, False, 0)
+        self.tab.show_all()
+
+    def name(self):
+        return self.path.name if self.path else "Untitled"
+
+    def is_blank(self):
+        """An untouched, empty, untitled tab, which opening a file can reuse."""
+        return (not self.path and not self.buffer.get_modified()
+                and self.buffer.get_char_count() == 0)
+
+    def text(self):
+        return self.buffer.get_text(self.buffer.get_start_iter(),
+                                    self.buffer.get_end_iter(), True)
+
+
+ZOOM_STEPS = (0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0, 2.5)
+AUTOSAVE_SECONDS = 30
+# Choices for the editor's maximum line length, in characters (0 = no limit).
+LINE_LENGTHS = [(0, "Full Width"), (60, "60 Characters"), (72, "72 Characters"),
+                (80, "80 Characters"), (100, "100 Characters")]
+FOCUS_LINE_LENGTH = 72   # focus mode's column, when no line length is set
+
+
+class Window(Gtk.Window):
+    def __init__(self, md_paths=(), css_path=None):
+        super().__init__(default_width=1200, default_height=800)
+        settings = load_settings()
+        self.css_path = None
+        self.css_monitor = None
+        self.page_ready = False
+        self.render_id = 0
+        self.pending_since = 0
+        self.follow_edit = False   # next preview update came from typing
+        self.docs = {}             # notebook page widget -> Doc
+        self.scheme = None         # editor colour scheme, shared by all tabs
+        self.search_settings = (GtkSource.SearchSettings(wrap_around=True, case_sensitive=False)
+                                if GtkSource else None)
+        self.preview_on = settings.get("preview", True)
+        self.focus_mode = False
+        self.zoom = settings.get("zoom", 1.0)
+        self.autosave = bool(settings.get("autosave", False))
+        self.line_length = settings.get("line_length", 0)
+        self.outline_entries = []
+
+        # Header bar: just the essentials, leaving room to drag the window.
+        self.header = Gtk.HeaderBar(show_close_button=True)
+        self.set_titlebar(self.header)
+        self.menubar = Gtk.MenuBar()
+        self.header.pack_start(self.menubar)
+        self.save_btn = Gtk.Button(label="Save", tooltip_text="Save (Ctrl+S)")
+        self.save_btn.connect("clicked", lambda _b: self.save())
+        self.header.pack_start(self.save_btn)
+        self.preview_btn = Gtk.ToggleButton(label="Preview", active=self.preview_on,
+                                            tooltip_text="Show or hide the preview (Ctrl+Shift+P)")
+        self.preview_btn.connect("toggled", lambda b: self.set_preview(b.get_active()))
+        self.header.pack_end(self.preview_btn)
+        self.outline_btn = Gtk.ToggleButton(label="Outline",
+                                            active=bool(settings.get("outline", False)),
+                                            tooltip_text="Show or hide the outline (F9)")
+        self.outline_btn.connect("toggled", lambda b: self.show_outline(b.get_active()))
+        self.header.pack_end(self.outline_btn)
+
+        # Tabs of editors.
+        self.notebook = Gtk.Notebook(scrollable=True, show_border=False)
+        self.notebook.connect_after("switch-page", self._on_switch_page)
+
+        # Outline of the current file's headings (F9), beside the editor.
+        self.outline = Gtk.ListBox(activate_on_single_click=True)
+        self.outline.get_style_context().add_class("galley-outline")
+        self.outline.connect("row-activated", self._on_outline_row)
+        outline_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                            width_request=220)
+        outline_scroll.add(self.outline)
+        self.outline_revealer = Gtk.Revealer(
+            transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT,
+            reveal_child=bool(settings.get("outline", False)))
+        self.outline_revealer.add(outline_scroll)
+        editor_area = Gtk.Box()
+        editor_area.pack_start(self.outline_revealer, False, False, 0)
+        editor_area.pack_start(self.notebook, True, True, 0)
+
+        # Find bar (Ctrl+F) above the tabs; it searches the current tab.
         self.search_entry = Gtk.SearchEntry(placeholder_text="Find", width_chars=28)
         self.search_entry.connect("search-changed", self._on_search_changed)
         self.search_entry.connect("activate", lambda _e: self.find())
@@ -217,39 +436,67 @@ class Window(Gtk.Window):
         self.search_bar.add(search_box)
         self.search_bar.connect_entry(self.search_entry)
         self.search_bar.connect("notify::search-mode-enabled", self._on_search_toggled)
-        self.search_ctx = None
-        if GtkSource:
-            settings = GtkSource.SearchSettings(wrap_around=True, case_sensitive=False)
-            self.search_ctx = GtkSource.SearchContext.new(self.buffer, settings)
-            self.search_ctx.set_highlight(False)
-            self.search_ctx.connect("notify::occurrences-count", self._update_search_count)
-        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        left.pack_start(self.search_bar, False, False, 0)
-        left.pack_start(scroller, True, True, 0)
+        self.left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.left.pack_start(self.search_bar, False, False, 0)
+        self.left.pack_start(editor_area, True, True, 0)
+        self.stats_label = Gtk.Label(xalign=0, margin_start=10, margin_end=10,
+                                     margin_top=3, margin_bottom=3)
+        self.stats_label.get_style_context().add_class("dim-label")
+        self.left.pack_start(self.stats_label, False, False, 0)
 
+        # One preview on the right, showing the current tab. The page is
+        # loaded once; after that its contents are swapped in.
         self.view = WebKit2.WebView()
+        web_settings = self.view.get_settings()
         # Scripts or event handlers inside a Markdown file won't run.
-        self.view.get_settings().set_enable_javascript_markup(False)
+        web_settings.set_enable_javascript_markup(False)
+        # Lets Galley's own script copy the preview as formatted text.
+        web_settings.set_javascript_can_access_clipboard(True)
         self.view.connect("load-changed", self._on_load_changed)
         self.view.connect("decide-policy", self._on_decide_policy)
+        self.view.load_html(EMPTY_PAGE, PAGE_URI)
 
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=600)
-        paned.pack1(left, resize=True, shrink=False)
+        paned.pack1(self.left, resize=True, shrink=False)
         paned.pack2(self.view, resize=True, shrink=False)
         self.add(paned)
+
+        # Editor text size, shared by all tabs.
+        self.zoom_css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.zoom_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self._fill_menubar()
 
         # Keyboard shortcuts.
         accel = Gtk.AccelGroup()
         self.add_accel_group(accel)
-        for key, fn in [("<Control>n", self.new_file), ("<Control>o", self.open_file),
+        for key, fn in [("<Control>n", self.new_file), ("<Control>t", self.new_file),
+                        ("<Control>o", self.open_file), ("<Control>w", self.close_current_tab),
                         ("<Control>s", self.save), ("<Control><Shift>s", self.save_as),
                         ("<Control>e", self.export_pdf),
+                        ("<Control><Shift>c", self.copy_formatted),
                         ("<Control><Shift>y", self.choose_css), ("<Control>q", self.close),
                         ("<Control>f", self.open_search), ("F3", self.find),
-                        ("<Control>r", lambda: self.show_recent(self.recent_btn)),
-                        ("<Shift>F3", lambda: self.find(backward=True))]:
+                        ("<Control>r", lambda: self.show_recent(self.menubar)),
+                        ("<Shift>F3", lambda: self.find(backward=True)),
+                        ("<Control>Tab", lambda: self.cycle_tab(1)),
+                        ("<Control><Shift>ISO_Left_Tab", lambda: self.cycle_tab(-1)),
+                        ("<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_btn.get_active())),
+                        ("F9", lambda: self.outline_btn.set_active(not self.outline_btn.get_active())),
+                        ("<Control>question", self.show_shortcuts), ("F1", self.show_shortcuts),
+                        ("F11", lambda: self.focus_item.set_active(not self.focus_item.get_active())),
+                        ("<Control>plus", lambda: self.set_zoom(+1)),
+                        ("<Control>equal", lambda: self.set_zoom(+1)),
+                        ("<Control>KP_Add", lambda: self.set_zoom(+1)),
+                        ("<Control>minus", lambda: self.set_zoom(-1)),
+                        ("<Control>KP_Subtract", lambda: self.set_zoom(-1))]:
             k, mod = Gtk.accelerator_parse(key)
             accel.connect(k, mod, Gtk.AccelFlags.VISIBLE, lambda *_a, f=fn: f() or True)
+        # Esc leaves focus mode; otherwise it passes through (to the find bar, say).
+        k, mod = Gtk.accelerator_parse("Escape")
+        accel.connect(k, mod, 0, lambda *_a: bool(self.focus_mode and
+                                                   self.focus_item.set_active(False) is None))
         # Formatting shortcuts only act in the editor; elsewhere (such as the
         # find bar) the keys pass through untouched.
         for _label, key, fn in self.format_actions_flat():
@@ -257,51 +504,247 @@ class Window(Gtk.Window):
             accel.connect(k, mod, Gtk.AccelFlags.VISIBLE,
                           lambda *_a, f=fn: bool(self.editor.is_focus() and (f() or True)))
 
-        self.connect("delete-event", lambda *_a: not self.maybe_save())
+        self.connect("delete-event", self._on_delete)
         self.connect("destroy", Gtk.main_quit)
 
         if not css_path:
-            remembered = load_settings().get("stylesheet")
+            remembered = settings.get("stylesheet")
             if remembered and Path(remembered).is_file():
                 css_path = remembered
         self.set_css(css_path)
-        if md_path:
-            self.load(md_path)
+        self.add_tab()
+        if md_paths:
+            for path in md_paths:
+                self.open_path(path)
         else:
-            self._update_title()
-            self.render()
-        editor.grab_focus()
+            self.restore_session()
+        self.apply_zoom()
+        self._update_title()
+        self.editor.grab_focus()
 
-    def _button(self, icon, tip, fn):
-        b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
-        b.set_tooltip_text(tip)
-        b.connect("clicked", lambda _b: fn())
-        return b
+    def show_all(self):
+        super().show_all()
+        self.set_preview(self.preview_on)   # hide the preview if it was hidden last time
+
+    # --- Tabs -----------------------------------------------------------
+    # The rest of the program works on "the current document" through these.
+    @property
+    def doc(self):
+        return self.docs.get(self.notebook.get_nth_page(self.notebook.get_current_page()))
+
+    buffer = property(lambda self: self.doc.buffer)
+    editor = property(lambda self: self.doc.editor)
+    search_ctx = property(lambda self: self.doc.search_ctx)
+
+    @property
+    def md_path(self):
+        return self.doc.path
+
+    @md_path.setter
+    def md_path(self, value):
+        self.doc.path = value
+
+    def add_tab(self):
+        doc = Doc(self)
+        self.docs[doc.page] = doc
+        doc.page.show_all()
+        n = self.notebook.append_page(doc.page, doc.tab)
+        self.notebook.set_tab_reorderable(doc.page, True)
+        self.notebook.set_current_page(n)
+        self._update_tab(doc)
+        doc.editor.grab_focus()
+        return doc
+
+    def show_doc(self, doc):
+        self.notebook.set_current_page(self.notebook.page_num(doc.page))
+
+    def cycle_tab(self, step):
+        count = self.notebook.get_n_pages()
+        self.notebook.set_current_page((self.notebook.get_current_page() + step) % count)
+
+    def close_current_tab(self):
+        self.close_tab(self.doc)
+
+    def close_tab(self, doc):
+        if not self.maybe_save(doc):
+            return
+        self.unwatch(doc)
+        if doc.autosave_id:
+            GLib.source_remove(doc.autosave_id)
+        self.notebook.remove_page(self.notebook.page_num(doc.page))
+        del self.docs[doc.page]
+        if not self.docs:      # always keep one tab open
+            self.add_tab()
+
+    def _on_switch_page(self, _notebook, _page, _num):
+        on = self.search_bar.get_search_mode()
+        for d in self.docs.values():
+            if d.search_ctx:
+                d.search_ctx.set_highlight(on and d is self.doc)
+        self.follow_edit = False
+        self._update_title()
+        self._update_search_count()
+        self.render()
+        if self.focus_mode:
+            self.update_dimming()
+
+    def _update_tab(self, doc):
+        star = "*" if doc.buffer.get_modified() else ""
+        doc.label.set_text(star + doc.name())
+        doc.tab.set_tooltip_text(str(doc.path) if doc.path else "Not saved yet")
+
+    # --- Menus ----------------------------------------------------------
+    def _item(self, label, fn=None, key=None, kind=None, group=None):
+        """A menu item, showing its shortcut. kind is None, "check" or "radio"."""
+        if kind == "check":
+            item = Gtk.CheckMenuItem.new_with_label(label)
+        elif kind == "radio":
+            item = (Gtk.RadioMenuItem.new_with_label_from_widget(group, label) if group
+                    else Gtk.RadioMenuItem.new_with_label(None, label))
+        else:
+            item = Gtk.MenuItem.new_with_label(label)
+        if key:
+            k, mod = Gtk.accelerator_parse(key)
+            item.get_child().set_accel(k, mod)
+        if fn:
+            signal = "toggled" if kind else "activate"
+            item.connect(signal, lambda i: fn(i) if kind else fn())
+        return item
+
+    @staticmethod
+    def _submenu(label, items):
+        menu = Gtk.Menu()
+        for item in items:
+            menu.append(item or Gtk.SeparatorMenuItem())
+        top = Gtk.MenuItem.new_with_label(label)
+        top.set_submenu(menu)
+        return top
+
+    def _fill_menubar(self):
+        self.recent_menu = Gtk.Menu()
+        self.recent_menu.connect("show", lambda m: self._fill_recent(m))
+        recent = Gtk.MenuItem.new_with_label("Open Recent")
+        recent.set_submenu(self.recent_menu)
+        file_menu = self._submenu("File", [
+            self._item("New Tab", self.new_file, "<Control>n"),
+            self._item("Open…", self.open_file, "<Control>o"),
+            recent,
+            None,
+            self._item("Save", self.save, "<Control>s"),
+            self._item("Save As…", self.save_as, "<Control><Shift>s"),
+            None,
+            self._item("Export PDF…", self.export_pdf, "<Control>e"),
+            self._item("Export HTML…", self.export_html),
+            self._item("Copy as Formatted Text", self.copy_formatted, "<Control><Shift>c"),
+            None,
+            self._item("Close Tab", self.close_current_tab, "<Control>w"),
+            self._item("Quit", self.close, "<Control>q"),
+        ])
+        # Set-and-forget options live under Settings.
+        self.focus_item = self._item("Focus Mode", lambda i: self.set_focus_mode(i.get_active()),
+                                     "F11", "check")
+        autosave = self._item("Autosave", lambda i: self.set_autosave(i.get_active()),
+                              kind="check")
+        autosave.set_active(self.autosave)
+        autosave.set_tooltip_text(f"Save named files {AUTOSAVE_SECONDS} seconds after you stop typing")
+        items = [self.focus_item, autosave, None,
+                 self._item("Larger Text", lambda: self.set_zoom(+1), "<Control>plus"),
+                 self._item("Smaller Text", lambda: self.set_zoom(-1), "<Control>minus"),
+                 self._item("Normal Text Size", lambda: self.set_zoom(0)),
+                 self._submenu("Line Length", self._line_length_items()),
+                 None]
+        if GtkSource:
+            items.append(self._submenu("Editor Theme", self._theme_items()))
+        items += [self._item("Stylesheet…", self.choose_css, "<Control><Shift>y"),
+                  None,
+                  self._item("Keyboard Shortcuts", self.show_shortcuts, "<Control>question")]
+        settings_menu = self._submenu("Settings", items)
+        for top in (file_menu, settings_menu):
+            self.menubar.append(top)
+        self.menubar.show_all()
+
+    def _line_length_items(self):
+        items, group = [], None
+        for chars, label in LINE_LENGTHS:
+            item = self._item(label, kind="radio", group=group)
+            group = group or item
+            item.set_active(chars == self.line_length)
+            item.connect("toggled", lambda i, c=chars: i.get_active() and self.set_line_length(c))
+            items.append(item)
+        return items
+
+    def set_line_length(self, chars):
+        self.line_length = chars
+        self._save_setting("line_length", chars)
+        self.update_columns()
+
+    def show_shortcuts(self):
+        """A window listing every keyboard shortcut, now the Format menu is gone."""
+        rows = [("Files", None),
+                ("New tab", "<Control>n"), ("Open", "<Control>o"), ("Open recent", "<Control>r"),
+                ("Save", "<Control>s"), ("Save as", "<Control><Shift>s"),
+                ("Export PDF", "<Control>e"), ("Copy as formatted text", "<Control><Shift>c"),
+                ("Close tab", "<Control>w"), ("Next tab", "<Control>Tab"),
+                ("Previous tab", "<Control><Shift>ISO_Left_Tab"), ("Quit", "<Control>q"),
+                ("View", None),
+                ("Show or hide the preview", "<Control><Shift>p"),
+                ("Show or hide the outline", "F9"), ("Focus mode", "F11"),
+                ("Larger text", "<Control>plus"), ("Smaller text", "<Control>minus"),
+                ("Find", "<Control>f"), ("Next match", "F3"), ("Previous match", "<Shift>F3"),
+                ("Formatting", None)]
+        rows += [(label, key) for label, key, _fn in self.format_actions_flat()]
+        rows += [("Continue a list or quote", "Return"), ("Indent a list item, next table cell", "Tab"),
+                 ("Outdent a list item, previous table cell", "<Shift>Tab")]
+        grid = Gtk.Grid(column_spacing=24, row_spacing=4, margin=18)
+        for n, (label, key) in enumerate(rows):
+            if key is None:
+                title = Gtk.Label(xalign=0, margin_top=10 if n else 0)
+                title.set_markup(f"<b>{GLib.markup_escape_text(label)}</b>")
+                grid.attach(title, 0, n, 2, 1)
+                continue
+            k, mod = Gtk.accelerator_parse(key)
+            grid.attach(Gtk.Label(label=label, xalign=0), 0, n, 1, 1)
+            keys = Gtk.Label(label=Gtk.accelerator_get_label(k, mod), xalign=0)
+            keys.get_style_context().add_class("dim-label")
+            grid.attach(keys, 1, n, 1, 1)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      min_content_height=480, propagate_natural_width=True)
+        scroller.add(grid)
+        dlg = Gtk.Dialog(title="Keyboard Shortcuts", transient_for=self, modal=True)
+        dlg.get_content_area().add(scroller)
+        dlg.add_button("_Close", Gtk.ResponseType.CLOSE)
+        dlg.show_all()
+        dlg.run()
+        dlg.destroy()
 
     # --- Editor theme ---------------------------------------------------
-    def _theme_chooser(self):
-        """A drop-down of the installed editor color themes."""
+    def _theme_items(self):
+        """Radio items for the installed editor colour themes."""
         manager = GtkSource.StyleSchemeManager.get_default()
-        combo = Gtk.ComboBoxText(tooltip_text="Editor theme")
-        for scheme_id in sorted(manager.get_scheme_ids()):
-            combo.append(scheme_id, manager.get_scheme(scheme_id).get_name())
+        ids = sorted(manager.get_scheme_ids(), key=lambda i: manager.get_scheme(i).get_name().lower())
         saved = load_settings().get("editor_theme")
-        if not (saved and combo.set_active_id(saved)):
-            combo.set_active_id("classic") or combo.set_active(0)
-        self._apply_theme(combo)
-        combo.connect("changed", self._on_theme_changed)
-        return combo
+        current = saved if saved in ids else ("classic" if "classic" in ids else ids[0])
+        self.apply_theme(current)
+        items, group = [], None
+        for scheme_id in ids:
+            item = self._item(manager.get_scheme(scheme_id).get_name(), kind="radio", group=group)
+            group = group or item
+            item.set_active(scheme_id == current)
+            item.connect("toggled", lambda i, sid=scheme_id: i.get_active() and self.choose_theme(sid))
+            items.append(item)
+        return items
 
-    def _apply_theme(self, combo):
-        scheme_id = combo.get_active_id()
-        if scheme_id:
-            scheme = GtkSource.StyleSchemeManager.get_default().get_scheme(scheme_id)
-            self.buffer.set_style_scheme(scheme)
+    def apply_theme(self, scheme_id):
+        self.scheme = GtkSource.StyleSchemeManager.get_default().get_scheme(scheme_id)
+        for d in self.docs.values():
+            d.buffer.set_style_scheme(self.scheme)
+        if self.focus_mode:
+            self.update_dimming()
 
-    def _on_theme_changed(self, combo):
-        self._apply_theme(combo)
+    def choose_theme(self, scheme_id):
+        self.apply_theme(scheme_id)
         settings = load_settings()
-        settings["editor_theme"] = combo.get_active_id()
+        settings["editor_theme"] = scheme_id
         save_settings(settings)
 
     def set_content(self, content):
@@ -315,8 +758,10 @@ class Window(Gtk.Window):
         self.follow_edit = False
 
     # --- Dialogs --------------------------------------------------------
-    def pick_file(self, title, action, name, patterns, suggested=None):
+    def pick_file(self, title, action, name, patterns, suggested=None, folder=None):
         dlg = Gtk.FileChooserNative.new(title, self, action, None, None)
+        if folder:
+            dlg.set_current_folder(str(folder))
         filt = Gtk.FileFilter()
         filt.set_name(name)
         for p in patterns:
@@ -341,14 +786,16 @@ class Window(Gtk.Window):
         dlg.run()
         dlg.destroy()
 
-    def maybe_save(self):
+    def maybe_save(self, doc=None):
         """Ask about unsaved changes. Returns False if the user cancels."""
-        if not self.buffer.get_modified():
+        doc = doc or self.doc
+        if not doc.buffer.get_modified():
             return True
+        self.show_doc(doc)   # so it's clear which file is meant
         dlg = Gtk.MessageDialog(transient_for=self, modal=True,
                                 message_type=Gtk.MessageType.QUESTION,
                                 buttons=Gtk.ButtonsType.NONE,
-                                text="Save your changes first?")
+                                text=f"Save changes to “{doc.name()}”?")
         dlg.add_buttons("_Discard", Gtk.ResponseType.REJECT,
                         "_Cancel", Gtk.ResponseType.CANCEL,
                         "_Save", Gtk.ResponseType.ACCEPT)
@@ -358,24 +805,32 @@ class Window(Gtk.Window):
             return self.save()
         return r == Gtk.ResponseType.REJECT
 
+    def maybe_save_all(self):
+        return all(self.maybe_save(d) for d in list(self.docs.values()))
+
     # --- Files ----------------------------------------------------------
     def text(self):
-        return self.buffer.get_text(self.buffer.get_start_iter(),
-                                    self.buffer.get_end_iter(), True)
+        return self.doc.text()
 
     def new_file(self):
-        if self.maybe_save():
-            self.md_path = None
-            self.set_content("")
-            self._update_title()
-            self.render()
+        self.add_tab()
 
     def open_file(self):
-        if self.maybe_save():
-            path = self.pick_file("Open Markdown", Gtk.FileChooserAction.OPEN,
-                                  "Markdown", ["*.md", "*.markdown", "*.txt"])
-            if path:
-                self.load(path)
+        path = self.pick_file("Open Markdown", Gtk.FileChooserAction.OPEN,
+                              "Markdown", ["*.md", "*.markdown", "*.txt"])
+        if path:
+            self.open_path(path)
+
+    def open_path(self, path):
+        """Open a file in its own tab, or switch to it if it's already open."""
+        path = Path(path).resolve()
+        for d in self.docs.values():
+            if d.path == path:
+                self.show_doc(d)
+                return
+        if not self.doc.is_blank():
+            self.add_tab()
+        self.load(path)
 
     def load(self, path):
         path = Path(path).resolve()
@@ -388,6 +843,8 @@ class Window(Gtk.Window):
                 return
         self.md_path = path
         self.set_content(content)
+        self.doc.disk_text = content if path.exists() else None
+        self.watch(self.doc)
         self._update_title()
         self.render()
         self.remember_recent()
@@ -395,17 +852,27 @@ class Window(Gtk.Window):
     def save(self):
         if not self.md_path:
             return self.save_as()
+        return self.save_doc(self.doc)
+
+    def save_doc(self, doc, quiet=False):
+        """Write a tab's file. quiet (for autosave) skips the error dialog."""
+        text = doc.text()
         try:
             # Writes to a temporary file and swaps it in only once the
             # write succeeds, so a crash can't leave a half-written file.
-            Gio.File.new_for_path(str(self.md_path)).replace_contents(
-                self.text().encode("utf-8"), None, False,
-                Gio.FileCreateFlags.NONE, None)
+            Gio.File.new_for_path(str(doc.path)).replace_contents(
+                text.encode("utf-8"), None, False, Gio.FileCreateFlags.NONE, None)
         except GLib.Error as e:
-            self.error("Can’t save file", e.message)
+            if quiet:
+                self._flash(f"Couldn’t autosave {doc.name()}")
+            else:
+                self.error("Can’t save file", e.message)
             return False
-        self.buffer.set_modified(False)
-        self.remember_recent()
+        doc.disk_text = text
+        doc.buffer.set_modified(False)
+        doc.infobar.set_revealed(False)
+        if doc is self.doc:
+            self.remember_recent()
         return True
 
     def save_as(self):
@@ -414,9 +881,10 @@ class Window(Gtk.Window):
         if not path:
             return False
         old_path, self.md_path = self.md_path, Path(path).resolve()
-        if not self.save():
+        if not self.save_doc(self.doc):
             self.md_path = old_path
             return False
+        self.watch(self.doc)
         self._update_title()
         self.render()   # relative image paths now resolve from the new folder
         return True
@@ -452,7 +920,12 @@ class Window(Gtk.Window):
         page_css = ("@page { size: %.1fmm %.1fmm; margin: 0.75in;"
                     " @bottom-center { content: counter(page); font-size: 9pt; } }" % (
                         paper.get_width(Gtk.Unit.MM), paper.get_height(Gtk.Unit.MM)))
-        doc = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        meta, _body = split_front_matter(self.text())
+        title = meta_text(meta.get("title")) or (self.md_path.stem if self.md_path else "")
+        props = f"<title>{html.escape(title)}</title>"
+        if meta.get("author"):
+            props += f'<meta name="author" content="{html.escape(meta_text(meta["author"]))}">'
+        doc = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' + props +
                f"<style>{page_css}</style><style>{self.read_css()}</style>"
                f"</head><body>{md_to_html(self.text())}</body></html>")
         folder = self.md_path.parent if self.md_path else Path.cwd()
@@ -478,23 +951,28 @@ class Window(Gtk.Window):
         if self.md_path and self.md_path.exists():
             Gtk.RecentManager.get_default().add_item(self.md_path.as_uri())
 
-    def show_recent(self, button):
+    def _fill_recent(self, menu):
+        for child in menu.get_children():
+            menu.remove(child)
         items = [i for i in Gtk.RecentManager.get_default().get_items()
                  if i.get_uri().startswith("file://") and i.exists()
                  and i.get_uri().lower().endswith(self.RECENT_EXTENSIONS)]
         items.sort(key=lambda i: i.get_modified(), reverse=True)
-        menu = Gtk.Menu()
         for info in items[:12]:
             path = Gio.File.new_for_uri(info.get_uri()).get_path()
             item = Gtk.MenuItem.new_with_label(Path(path).name)
             item.set_tooltip_text(path)
-            item.connect("activate", lambda _i, p=path: self.maybe_save() and self.load(p))
+            item.connect("activate", lambda _i, p=path: self.open_path(p))
             menu.append(item)
         if not items:
             empty = Gtk.MenuItem.new_with_label("No recent files")
             empty.set_sensitive(False)
             menu.append(empty)
         menu.show_all()
+
+    def show_recent(self, button):
+        menu = Gtk.Menu()
+        self._fill_recent(menu)
         menu.attach_to_widget(button, None)
         menu.popup_at_widget(button, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
 
@@ -595,26 +1073,12 @@ class Window(Gtk.Window):
             ("Bulleted list", "<Control><Shift>l", lambda: self.toggle_list("bullet")),
             ("Numbered list", "<Control><Shift>o", lambda: self.toggle_list("number")),
             ("Block quote", "<Control><Shift>q", self.toggle_quote),
+            None,
+            ("Tidy table", "<Control><Shift>t", self.tidy_table),
         ]
 
     def format_actions_flat(self):
         return [a for a in self.format_actions() if a]
-
-    def _format_menu(self):
-        menu = Gtk.Menu()
-        for action in self.format_actions():
-            if action is None:
-                menu.append(Gtk.SeparatorMenuItem())
-                continue
-            label, key, fn = action
-            item = Gtk.MenuItem.new_with_label(label)
-            k, mod = Gtk.accelerator_parse(key)
-            item.get_child().set_accel(k, mod)   # shows the shortcut in the menu
-            item.connect("activate", lambda _i, f=fn: f())
-            menu.append(item)
-        menu.show_all()
-        button = Gtk.MenuButton(label="Format", popup=menu, tooltip_text="Markdown formatting")
-        return button
 
     def _target_range(self):
         """The selection, or else the word at the cursor (may be empty)."""
@@ -816,9 +1280,15 @@ class Window(Gtk.Window):
                 pass
         return ""
 
-    def _on_text_changed(self, _buffer):
-        self.follow_edit = True
-        self.schedule_render()
+    def _on_text_changed(self, buffer):
+        doc = next((d for d in self.docs.values() if d.buffer is buffer), None)
+        if doc and self.autosave and doc.path:
+            self.schedule_autosave(doc)
+        if self.doc and buffer is self.buffer:
+            self.follow_edit = True
+            self.schedule_render()
+            if self.focus_mode:
+                self.update_dimming()
 
     PAUSE_MS = 120      # update this long after you stop typing...
     MAX_WAIT_MS = 400   # ...but never wait longer than this while you type
@@ -842,23 +1312,21 @@ class Window(Gtk.Window):
         if self.render_id:   # this update supersedes any scheduled one
             GLib.source_remove(self.render_id)
             self.render_id = 0
+        if not (self.page_ready and self.doc):
+            return
+        # Relative links and images resolve from the current file's folder.
         folder = self.md_path.parent if self.md_path else Path.cwd()
-        base = folder.as_uri() + "/"
-        if base != self.base_uri:
-            # New folder: reload the empty page so relative image paths work.
-            # The content is filled in when loading finishes.
-            self.base_uri = base
-            self.page_ready = False
-            self.view.load_html(EMPTY_PAGE, base)
-            return
-        if not self.page_ready:
-            return
         css = self.read_css()
         follow = self.follow_edit
         self.follow_edit = False
-        script = UPDATE_JS + "mdpUpdate(%s, %s, %s);" % (
-            json.dumps(css), json.dumps(md_to_html(self.text())),
-            "true" if follow else "false")
+        body = md_to_html(self.text())
+        self.doc.stats = text_stats(html_text(body))
+        self.update_stats()
+        self.update_outline()
+        script = UPDATE_JS + "mdpUpdate(%s, %s, %s, %d, %s);" % (
+            json.dumps(css), json.dumps(body),
+            "true" if follow else "false", self.doc.uid,
+            json.dumps(folder.as_uri() + "/"))
         if hasattr(self.view, "evaluate_javascript"):   # newer WebKitGTK
             self.view.evaluate_javascript(script, -1, None, None, None, None)
         else:
@@ -877,31 +1345,604 @@ class Window(Gtk.Window):
         if action.get_navigation_type() != WebKit2.NavigationType.LINK_CLICKED:
             return False
         uri = action.get_request().get_uri()
-        if uri.startswith(self.base_uri + "#"):
-            return False   # jump within the page
+        if uri.startswith(PAGE_URI + "#"):
+            return False   # jump within the page, such as to a footnote
         decision.ignore()
+        target = Gio.File.new_for_uri(uri)
+        if target.get_path() and uri.lower().endswith(self.RECENT_EXTENSIONS):
+            self.open_path(target.get_path())   # another Markdown file: new tab
+            return True
         try:
             Gtk.show_uri_on_window(self, uri, Gdk.CURRENT_TIME)
         except GLib.Error:
             pass
         return True
 
+    # --- Layout -------------------------------------------------------
+    def set_preview(self, on):
+        """Show the preview beside the editor, or hide it to just write."""
+        self.preview_on = on
+        if self.preview_btn.get_active() != on:
+            self.preview_btn.set_active(on)
+        if self.focus_mode:
+            return   # focus mode hides the preview until you leave it
+        self.view.set_visible(on)
+        if on:
+            self.render()
+        self._save_setting("preview", on)
+
+    def _save_setting(self, key, value):
+        settings = load_settings()
+        settings[key] = value
+        save_settings(settings)
+
+    # --- Outline --------------------------------------------------------
+    ATX = re.compile(r"(#{1,6})[ \t]+(.+?)[ \t#]*$")
+    FENCE = re.compile(r"[ \t]*(```|~~~)")
+
+    def show_outline(self, on):
+        self.outline_revealer.set_reveal_child(on)
+        self._save_setting("outline", on)
+        if on:
+            self.update_outline()
+
+    def headings(self, text):
+        """(level, title, line) for each heading, skipping code and front matter."""
+        meta, body = split_front_matter(text)
+        skip = text[:len(text) - len(body)].count("\n")
+        lines = body.split("\n")
+        found, fence = [], None
+        for i, line in enumerate(lines):
+            m = self.FENCE.match(line)
+            if m:
+                fence = None if fence == m.group(1) else (fence or m.group(1))
+                continue
+            if fence:
+                continue
+            m = self.ATX.match(line)
+            if m:
+                found.append((len(m.group(1)), m.group(2), skip + i))
+            elif (i + 1 < len(lines) and line.strip() and not line.startswith((" ", "\t", ">", "-", "*", "|"))
+                  and re.fullmatch(r"(=+|-+)[ \t]*", lines[i + 1])):
+                found.append((1 if lines[i + 1].startswith("=") else 2, line.strip(), skip + i))
+        return found
+
+    def update_outline(self):
+        if not (self.doc and self.outline_revealer.get_reveal_child()):
+            return
+        entries = self.headings(self.text())
+        if entries == self.outline_entries:
+            return   # nothing changed: keep the list as it is
+        self.outline_entries = entries
+        for row in self.outline.get_children():
+            self.outline.remove(row)
+        for index, (level, title, line) in enumerate(entries):
+            plain = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", title)   # [text](url) -> text
+            plain = re.sub(r"[*_`]", "", plain)
+            label = Gtk.Label(label=plain, xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                              margin_start=10 + 14 * (level - 1), margin_end=8,
+                              margin_top=4, margin_bottom=4, tooltip_text=plain)
+            if level == 1:
+                label.get_style_context().add_class("galley-outline-top")
+            row = Gtk.ListBoxRow()
+            row.add(label)
+            row.heading = (index, line)
+            self.outline.add(row)
+        self.outline.show_all()
+
+    def _on_outline_row(self, _box, row):
+        index, line = row.heading
+        it = self.buffer.get_iter_at_line(line)
+        self.buffer.place_cursor(it)
+        self.editor.scroll_to_mark(self.buffer.get_insert(), 0.0, True, 0.0, 0.1)
+        self.editor.grab_focus()
+        self.run_js("var h = document.querySelectorAll('h1:not(.title),h2,h3,h4,h5,h6')[%d];"
+                    "if (h) h.scrollIntoView({block: 'start'});" % index)
+
+    def run_js(self, script):
+        if hasattr(self.view, "evaluate_javascript"):   # newer WebKitGTK
+            self.view.evaluate_javascript(script, -1, None, None, None, None)
+        else:
+            self.view.run_javascript(script, None, None)
+
+    # --- Focus mode -----------------------------------------------------
+    # Full screen, editor only, the text in a centred column with the line
+    # you're writing kept mid-screen, and other paragraphs dimmed.
+    def set_focus_mode(self, on):
+        if on == self.focus_mode:
+            return
+        self.focus_mode = on
+        self.notebook.set_show_tabs(not on)
+        self.stats_label.set_visible(not on)
+        if on:
+            self.view.set_visible(False)
+            self.outline_revealer.set_visible(False)
+            self.fullscreen()
+            self.update_dimming()
+            self.update_columns()
+        else:
+            self.unfullscreen()
+            self.outline_revealer.set_visible(True)
+            for d in self.docs.values():
+                d.buffer.remove_tag(d.dim_tag, d.buffer.get_start_iter(), d.buffer.get_end_iter())
+            self.update_columns()
+            self.set_preview(self.preview_on)
+        self.editor.grab_focus()
+
+    def _on_editor_size(self, editor, _alloc):
+        self._column(editor)
+
+    def update_columns(self):
+        for d in self.docs.values():
+            self._column(d.editor)
+
+    def _column(self, editor):
+        """Keep lines to the chosen length by centring the text in a column.
+        Focus mode also leaves room to scroll the first and last lines to the
+        middle of the screen."""
+        chars = self.line_length or (FOCUS_LINE_LENGTH if self.focus_mode else 0)
+        width = editor.get_allocated_width()
+        side = 8
+        if chars and width > 1:
+            column = editor.create_pango_layout("n" * chars).get_pixel_size()[0]
+            side = max(8, (width - column) // 2)
+        if editor.get_left_margin() != side:
+            editor.set_left_margin(side)
+            editor.set_right_margin(side)
+        height = editor.get_allocated_height()
+        top, bottom = (height // 3, height // 2) if self.focus_mode else (8, 8)
+        if editor.get_bottom_margin() != bottom:
+            editor.set_top_margin(top)
+            editor.set_bottom_margin(bottom)
+
+    def _centre_cursor(self):
+        if self.focus_mode and self.doc:
+            self.editor.scroll_to_mark(self.buffer.get_insert(), 0.0, True, 0.0, 0.45)
+        return False
+
+    def _dim_colour(self):
+        """The text colour, faded most of the way into the background."""
+        fg, bg = Gdk.RGBA(), Gdk.RGBA()
+        fg.parse("#333333"), bg.parse("#ffffff")
+        if self.scheme:
+            style = self.scheme.get_style("text")
+            if style:
+                if style.props.foreground_set:
+                    fg.parse(style.props.foreground)
+                if style.props.background_set:
+                    bg.parse(style.props.background)
+        mix = Gdk.RGBA()
+        for c in ("red", "green", "blue"):
+            setattr(mix, c, getattr(fg, c) * 0.35 + getattr(bg, c) * 0.65)
+        mix.alpha = 1.0
+        return mix
+
+    def update_dimming(self):
+        """Dim every paragraph but the one with the cursor."""
+        buf, tag = self.buffer, self.doc.dim_tag
+        tag.props.foreground_rgba = self._dim_colour()
+        tag.set_priority(buf.get_tag_table().get_size() - 1)   # over syntax colours
+        start, end = buf.get_start_iter(), buf.get_end_iter()
+        buf.remove_tag(tag, start, end)
+        cursor = buf.get_iter_at_mark(buf.get_insert())
+        para_start = cursor.copy()
+        para_start.set_line_offset(0)
+        while para_start.get_line() > 0:
+            above = para_start.copy()
+            above.backward_line()
+            if not self._line_text(above).strip():
+                break
+            para_start = above
+        para_end = cursor.copy()
+        while not para_end.ends_line():
+            para_end.forward_to_line_end()
+        while True:
+            below = para_end.copy()
+            if not below.forward_line() or not self._line_text(below).strip():
+                break
+            para_end = below
+            para_end.forward_to_line_end()
+        buf.apply_tag(tag, start, para_start)
+        buf.apply_tag(tag, para_end, end)
+
+    @staticmethod
+    def _line_text(it):
+        start = it.copy()
+        start.set_line_offset(0)
+        end = start.copy()
+        if not end.ends_line():
+            end.forward_to_line_end()
+        return start.get_text(end)
+
+    # --- Text size ------------------------------------------------------
+    def set_zoom(self, step):
+        """step +1 / -1 makes text larger / smaller; 0 resets it."""
+        if step == 0:
+            self.zoom = 1.0
+        else:
+            i = min(range(len(ZOOM_STEPS)), key=lambda n: abs(ZOOM_STEPS[n] - self.zoom))
+            self.zoom = ZOOM_STEPS[max(0, min(len(ZOOM_STEPS) - 1, i + step))]
+        self.apply_zoom()
+        self._save_setting("zoom", self.zoom)
+
+    def apply_zoom(self):
+        base = self.editor.get_pango_context().get_font_description().get_size() / 1024
+        base = getattr(self, "base_font_size", None) or base or 11
+        self.base_font_size = base
+        size = base * self.zoom
+        self.zoom_css.load_from_data((
+            f".galley-editor {{ font-size: {size:.1f}pt; }}"
+            # The outline: a little smaller than the editor text, rows close together.
+            f".galley-outline label {{ font-size: {size * 0.9:.1f}pt; }}"
+            ".galley-outline row { min-height: 0; padding: 0; }"
+            ".galley-outline-top { font-weight: bold; }"
+            # Let the menus sit in the header bar like plain text.
+            "headerbar menubar { background: none; border: none; box-shadow: none; }"
+        ).encode())
+        self.view.set_zoom_level(self.zoom)
+        GLib.idle_add(lambda: self.update_columns() and False)   # once the new size applies
+
+    # --- Smart lists and tables ------------------------------------------
+    LIST_ITEM = re.compile(r"([ \t]*)([-*+]|(\d+)([.)]))([ \t]+)(\[[ xX]\][ \t]+)?")
+    QUOTE = re.compile(r"[ \t]*(?:>[ \t]?)+")
+
+    def _on_editor_key(self, editor, event):
+        state = event.state & Gtk.accelerator_get_default_mod_mask()
+        key = event.keyval
+        if key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not state:
+            return self._continue_list()
+        if key == Gdk.KEY_Tab and not state:
+            return self._tab(forward=True)
+        if key == Gdk.KEY_ISO_Left_Tab or (key == Gdk.KEY_Tab and state == Gdk.ModifierType.SHIFT_MASK):
+            return self._tab(forward=False)
+        return False
+
+    def _current_line(self):
+        buf = self.buffer
+        cursor = buf.get_iter_at_mark(buf.get_insert())
+        start = cursor.copy()
+        start.set_line_offset(0)
+        end = cursor.copy()
+        if not end.ends_line():
+            end.forward_to_line_end()
+        return start, cursor, end, buf.get_text(start, end, True), cursor.get_line_offset()
+
+    def _continue_list(self):
+        """Enter in a list or quote starts the next item; on an empty item it ends the list."""
+        buf = self.buffer
+        if buf.get_has_selection():
+            return False
+        start, cursor, end, line, col = self._current_line()
+        m = self.LIST_ITEM.match(line) or self.QUOTE.match(line)
+        if not m or not m.group() or col < len(m.group()):
+            return False
+        buf.begin_user_action()
+        if not line[len(m.group()):].strip():
+            # An empty item: remove the marker and end the list.
+            marker_end = start.copy()
+            marker_end.forward_chars(len(m.group()))
+            buf.delete(start, marker_end)
+        elif m.re is self.LIST_ITEM:
+            indent, number, punct, space, task = m.group(1), m.group(3), m.group(4), m.group(5), m.group(6)
+            marker = f"{int(number) + 1}{punct}" if number else m.group(2)
+            buf.insert_at_cursor("\n" + indent + marker + space + ("[ ] " if task else ""))
+        else:
+            buf.insert_at_cursor("\n" + m.group().rstrip() + " ")
+        buf.end_user_action()
+        self.editor.scroll_mark_onscreen(buf.get_insert())
+        return True
+
+    def _tab(self, forward):
+        """Tab moves between table cells, and indents or outdents list items."""
+        buf = self.buffer
+        start, cursor, end, line, col = self._current_line()
+        if line.lstrip().startswith("|"):
+            return self._next_cell(forward)
+        if not self.LIST_ITEM.match(line) or buf.get_has_selection():
+            return False
+        buf.begin_user_action()
+        if forward:
+            buf.insert(start, "    ")   # Markdown nests lists by four spaces
+        else:
+            lead = len(line) - len(line.lstrip(" "))
+            remove = 1 if line.startswith("\t") else min(4, lead)
+            if remove:
+                stop = start.copy()
+                stop.forward_chars(remove)
+                buf.delete(start, stop)
+        buf.end_user_action()
+        return True
+
+    def _next_cell(self, forward):
+        buf = self.buffer
+        it = buf.get_iter_at_mark(buf.get_insert())
+        # Walk character by character to the next (or previous) unescaped "|".
+        for _ in range(2000):
+            moved = it.forward_char() if forward else it.backward_char()
+            if not moved:
+                break
+            if it.get_char() == "|" and not self._escaped(it):
+                if forward:
+                    after = it.copy()
+                    after.forward_char()
+                    if after.ends_line():   # past the last cell: on to the next row
+                        continue
+                    if after.get_char() == " ":
+                        after.forward_char()
+                    if self._is_separator_row(after):
+                        continue
+                    buf.place_cursor(after)
+                else:
+                    before = it.copy()
+                    # Find the start of the previous cell.
+                    while before.backward_char():
+                        if before.get_char() == "|" and not self._escaped(before):
+                            break
+                    else:
+                        return True
+                    before.forward_char()
+                    if before.get_char() == " ":
+                        before.forward_char()
+                    if self._is_separator_row(before):
+                        it = before
+                        it.set_line_offset(0)
+                        continue
+                    buf.place_cursor(before)
+                self.editor.scroll_mark_onscreen(buf.get_insert())
+                return True
+        return True
+
+    @staticmethod
+    def _escaped(it):
+        prev = it.copy()
+        return prev.backward_char() and prev.get_char() == "\\"
+
+    def _is_separator_row(self, it):
+        return bool(re.fullmatch(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*", self._line_text(it)))
+
+    def tidy_table(self):
+        """Line up the columns of the table the cursor is in."""
+        buf = self.buffer
+        line_no = buf.get_iter_at_mark(buf.get_insert()).get_line()
+        total = buf.get_line_count()
+        def text_of(n):
+            return self._line_text(buf.get_iter_at_line(n))
+        if "|" not in text_of(line_no):
+            self._flash("Put the cursor in a table first")
+            return
+        first = line_no
+        while first > 0 and "|" in text_of(first - 1) and text_of(first - 1).strip():
+            first -= 1
+        last = line_no
+        while last + 1 < total and "|" in text_of(last + 1) and text_of(last + 1).strip():
+            last += 1
+        rows = []
+        for n in range(first, last + 1):
+            inner = text_of(n).strip()
+            inner = inner[1:] if inner.startswith("|") else inner
+            inner = inner[:-1] if inner.endswith("|") and not inner.endswith("\\|") else inner
+            rows.append([c.strip() for c in re.split(r"(?<!\\)\|", inner)])
+        cols = max(len(r) for r in rows)
+        rows = [r + [""] * (cols - len(r)) for r in rows]
+        sep = [all(re.fullmatch(r":?-+:?", c) for c in r) for r in rows]
+        widths = [max([3] + [len(r[c]) for r, is_sep in zip(rows, sep) if not is_sep])
+                  for c in range(cols)]
+        out = []
+        for r, is_sep in zip(rows, sep):
+            if is_sep:
+                cells = []
+                for c, w in zip(r, widths):
+                    left, right = c.startswith(":"), c.endswith(":")
+                    cells.append((":" if left else "-") + "-" * (w - 2) + (":" if right else "-"))
+            else:
+                cells = [c.ljust(w) for c, w in zip(r, widths)]
+            out.append("| " + " | ".join(cells) + " |")
+        start = buf.get_iter_at_line(first)
+        end = buf.get_iter_at_line(last)
+        if not end.ends_line():
+            end.forward_to_line_end()
+        buf.begin_user_action()
+        buf.delete(start, end)
+        buf.insert(buf.get_iter_at_line(first), "\n".join(out))
+        buf.end_user_action()
+        cursor = buf.get_iter_at_line(line_no)
+        cursor.forward_chars(2)
+        buf.place_cursor(cursor)
+
+    # --- Sessions and autosave ---------------------------------------------
+    def _on_delete(self, *_args):
+        if not self.maybe_save_all():
+            return True   # cancelled: keep the window open
+        self.save_session()
+        return False
+
+    def save_session(self):
+        """Remember which files are open, in tab order, and where the cursor was."""
+        tabs, current = [], 0
+        for n in range(self.notebook.get_n_pages()):
+            d = self.docs[self.notebook.get_nth_page(n)]
+            if d.path:
+                if d is self.doc:
+                    current = len(tabs)
+                cursor = d.buffer.get_iter_at_mark(d.buffer.get_insert()).get_offset()
+                tabs.append({"path": str(d.path), "cursor": cursor})
+        self._save_setting("session", {"tabs": tabs, "current": current})
+
+    def restore_session(self):
+        session = load_settings().get("session") or {}
+        restored = []
+        for tab in session.get("tabs", []):
+            if Path(tab.get("path", "")).is_file():
+                self.open_path(tab["path"])
+                restored.append((self.doc, tab.get("cursor", 0)))
+        for doc, offset in restored:
+            it = doc.buffer.get_iter_at_offset(min(offset, doc.buffer.get_char_count()))
+            doc.buffer.place_cursor(it)
+            GLib.idle_add(lambda d=doc: d.editor.scroll_to_mark(
+                d.buffer.get_insert(), 0.0, True, 0.0, 0.3) and False)
+        current = session.get("current", 0)
+        if restored and current < len(restored):
+            self.show_doc(restored[current][0])
+
+    def set_autosave(self, on):
+        self.autosave = on
+        self._save_setting("autosave", on)
+        for d in self.docs.values():
+            if on and d.path and d.buffer.get_modified():
+                self.schedule_autosave(d)
+
+    def schedule_autosave(self, doc):
+        if doc.autosave_id:
+            GLib.source_remove(doc.autosave_id)
+        doc.autosave_id = GLib.timeout_add_seconds(AUTOSAVE_SECONDS, self._autosave, doc)
+
+    def _autosave(self, doc):
+        doc.autosave_id = 0
+        if (self.autosave and doc.page in self.docs and doc.path
+                and doc.buffer.get_modified() and not doc.infobar.get_revealed()):
+            self.save_doc(doc, quiet=True)
+        return False
+
+    # --- Changes made by other programs -----------------------------------
+    def watch(self, doc):
+        self.unwatch(doc)
+        if doc.path:
+            doc.monitor = Gio.File.new_for_path(str(doc.path)).monitor_file(
+                Gio.FileMonitorFlags.NONE, None)
+            doc.monitor.connect("changed", lambda *_a: self._schedule_disk_check(doc))
+
+    def unwatch(self, doc):
+        if doc.monitor:
+            doc.monitor.cancel()
+            doc.monitor = None
+
+    def _schedule_disk_check(self, doc):
+        # Saves arrive as several events; look once they've settled.
+        if doc.disk_check_id:
+            GLib.source_remove(doc.disk_check_id)
+        doc.disk_check_id = GLib.timeout_add(400, self._check_disk, doc)
+
+    def _check_disk(self, doc):
+        doc.disk_check_id = 0
+        try:
+            text = doc.path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False   # moved, deleted or unreadable: leave the tab as it is
+        if text == doc.disk_text:
+            return False   # our own save, or no real change
+        if not doc.buffer.get_modified():
+            self._reload(doc, text)   # nothing of yours to lose: just update
+        else:
+            doc.pending_disk_text = text
+            doc.infobar.set_revealed(True)
+        return False
+
+    def _reload(self, doc, text):
+        offset = doc.buffer.get_iter_at_mark(doc.buffer.get_insert()).get_offset()
+        current = self.doc
+        self.show_doc(doc)
+        self.set_content(text)
+        doc.disk_text = text
+        doc.buffer.place_cursor(doc.buffer.get_iter_at_offset(min(offset, len(text))))
+        doc.infobar.set_revealed(False)
+        self.show_doc(current)
+        if doc is self.doc:
+            self.render()
+
+    def _on_infobar_response(self, infobar, response, doc):
+        text = getattr(doc, "pending_disk_text", None)
+        if response == 1 and text is not None:      # Reload
+            self._reload(doc, text)
+        elif response == 2:                         # Keep my version
+            doc.disk_text = text
+            infobar.set_revealed(False)
+
+    # --- Getting documents out ------------------------------------------
+    def copy_formatted(self):
+        """Copy the rendered document, so it pastes with its formatting."""
+        self.render()
+        self.run_js("var s = window.getSelection(); s.removeAllRanges();"
+                    "var r = document.createRange(); r.selectNodeContents(document.body);"
+                    "s.addRange(r); document.execCommand('copy'); s.removeAllRanges();")
+        self._flash("Copied as formatted text")
+
+    def export_html(self):
+        """Save a standalone web page with the stylesheet built in."""
+        stem = self.md_path.stem if self.md_path else "untitled"
+        folder = self.md_path.parent if self.md_path else None
+        path = self.pick_file("Export HTML", Gtk.FileChooserAction.SAVE, "Web page",
+                              ["*.html", "*.htm"], stem + ".html", folder)
+        if not path:
+            return
+        if not path.lower().endswith((".html", ".htm")):
+            path += ".html"
+        meta, _body = split_front_matter(self.text())
+        title = meta_text(meta.get("title")) or stem
+        page = ('<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+                '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+                f"<title>{html.escape(title)}</title>\n<style>\n{self.read_css()}\n</style>\n"
+                f"</head>\n<body>\n{md_to_html(self.text())}\n</body>\n</html>\n")
+        try:
+            Gio.File.new_for_path(path).replace_contents(
+                page.encode("utf-8"), None, False, Gio.FileCreateFlags.NONE, None)
+        except GLib.Error as e:
+            self.error("Can’t export HTML", e.message)
+            return
+        self._flash(f"Exported {Path(path).name}")
+
     # --- Window ---------------------------------------------------------
+    def _on_mark_set(self, buffer, _iter, mark):
+        if self.doc and buffer is self.buffer and mark.get_name() in ("insert", "selection_bound"):
+            self.update_stats()
+            if self.focus_mode and mark.get_name() == "insert":
+                self.update_dimming()
+                GLib.idle_add(self._centre_cursor)
+
+    def update_stats(self):
+        """Words, characters and reading time, or the selection's counts."""
+        if not self.doc:
+            return
+        words, chars = self.doc.stats
+        if self.buffer.get_has_selection():
+            picked = self.buffer.get_text(*self.buffer.get_selection_bounds(), True)
+            sel_words, sel_chars = text_stats(markdown_text(picked))
+            text = f"{sel_words:,} of {words:,} words selected   ·   {sel_chars:,} characters"
+        else:
+            minutes = round(words / READING_SPEED)
+            reading = "under 1 min read" if minutes < 1 else f"{minutes} min read"
+            text = (f"{words:,} word{'s' if words != 1 else ''}   ·   "
+                    f"{chars:,} characters   ·   {reading}")
+        self.stats_label.set_text(text)
+
     def _update_title(self):
-        name = self.md_path.name if self.md_path else "Untitled"
-        star = "*" if self.buffer.get_modified() else ""
-        self.header.set_title(f"{star}{name}")
+        if not self.doc:
+            return
+        for d in self.docs.values():
+            self._update_tab(d)
+        modified = self.buffer.get_modified()
+        star = "*" if modified else ""
+        self.header.set_title(f"{star}{self.doc.name()}")
+        # Save is available when there's something to save.
+        self.save_btn.set_sensitive(modified or not self.md_path)
         self.header.set_subtitle(
             f"Stylesheet: {self.css_path.name}" if self.css_path else "No stylesheet")
 
 
 def main():
     # Lets the desktop match the window to galley.desktop (dock icon, etc.).
-    GLib.set_prgname("galley")
+    GLib.set_prgname(APP_ID)
     GLib.set_application_name("Galley")
-    Gtk.Window.set_default_icon_name("galley")
+    Gtk.Window.set_default_icon_name(APP_ID)
+    if GtkSource:
+        # Also look for editor themes in the usual folder in your home, which
+        # a Flatpak wouldn't otherwise search.
+        user_styles = Path.home() / ".local/share/gtksourceview-4/styles"
+        manager = GtkSource.StyleSchemeManager.get_default()
+        if str(user_styles) not in manager.get_search_path():
+            manager.append_search_path(str(user_styles))
     args = sys.argv[1:]
-    win = Window(args[0] if args else None, args[1] if len(args) > 1 else None)
+    css = next((a for a in args if a.lower().endswith(".css")), None)
+    win = Window([a for a in args if a != css], css)
     win.show_all()
     Gtk.main()
 
