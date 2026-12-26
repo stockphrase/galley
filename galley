@@ -12,6 +12,9 @@ import json
 import os
 import re
 import sys
+import threading
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import gi
@@ -264,6 +267,148 @@ def text_stats(text):
     return len(WORD.findall(text)), len(re.sub(r"\s+", " ", text).strip())
 
 
+# --- Zotero ---------------------------------------------------------------
+# Galley reads your library through Zotero's local API, which Zotero offers
+# while it's running once "Allow other applications on this computer to
+# communicate with Zotero" is ticked in Settings → Advanced.
+ZOTERO_API = "http://localhost:23119/api/users/0/"
+ZOTERO_LINK = re.compile(r"zotero://select/library/items/([A-Z0-9]{8})")   # older links
+# Links by Better BibTeX citation key, such as zotero://select/items/@strunk1959
+CITEKEY_LINK = re.compile(r"zotero://select/items/@([^\s)]+)")
+BBT_RPC = "http://localhost:23119/better-bibtex/json-rpc"
+ZOTERO_MD_LINK = re.compile(r"\[[^\]]*\]\((zotero://[^)\s]+)\)")
+ZOTERO_HELP = ("Galley couldn’t reach Zotero. Make sure Zotero is open, that "
+               "“Allow other applications on this computer to communicate with Zotero” "
+               "is ticked in Zotero’s Settings → Advanced, and that the Better BibTeX "
+               "plugin is installed.")
+# (style ID, name in the menu, the bibliography's heading)
+ZOTERO_STYLES = [
+    ("chicago-note-bibliography", "Chicago (Notes and Bibliography)", "Bibliography"),
+    ("chicago-author-date", "Chicago (Author-Date)", "References"),
+    ("modern-language-association", "MLA", "Works Cited"),
+    ("apa", "APA", "References"),
+]
+BIB_START, BIB_END = "<!-- galley-bibliography -->", "<!-- /galley-bibliography -->"
+
+
+def zotero_get(path, **params):
+    url = ZOTERO_API + path + "?" + urllib.parse.urlencode(params, doseq=True)
+    with urllib.request.urlopen(url, timeout=10) as response:
+        return response.read().decode("utf-8")
+
+
+# Search operators for the Citations panel, offered in a drop-down as you type.
+CITE_OPERATORS = [
+    ("tag:", "Items with a tag"),
+    ("collection:", "Items in a collection"),
+    ("author:", "Search authors only"),
+    ("title:", "Search titles only"),
+    ("type:", "Books, articles, chapters…"),
+    ("anywhere:", "Search everything, including notes and PDF text"),
+]
+# Friendly names for type:, and Zotero's names for them.
+ITEM_TYPES = {
+    "book": "book", "chapter": "bookSection", "article": "journalArticle",
+    "magazine": "magazineArticle", "newspaper": "newspaperArticle", "thesis": "thesis",
+    "report": "report", "webpage": "webpage", "conference": "conferencePaper",
+    "blog": "blogPost", "film": "film", "podcast": "podcast", "interview": "interview",
+    "letter": "letter", "manuscript": "manuscript", "document": "document",
+}
+CITE_TOKEN = re.compile(r'(\w+):"([^"]*)"?|(\w+):(\S*)|#"([^"]+)"|#(\S+)|(\S+)')
+
+
+def parse_cite_query(text):
+    """Split a search into plain words and operator filters."""
+    found = {"words": [], "tag": [], "collection": [], "author": [], "title": [],
+             "type": [], "anywhere": []}
+    for m in CITE_TOKEN.finditer(text):
+        op, value = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        if op and op.lower() in found and op.lower() != "words":
+            if value:
+                found[op.lower()].append(value)
+        elif m.group(5) or m.group(6):            # the #tag shortcut
+            found["tag"].append(m.group(5) or m.group(6))
+        else:
+            found["words"].append(m.group(0))
+    return found
+
+
+def fetch_collections():
+    """Every collection in your library: [(name, key)], nested ones indented."""
+    found, start = [], 0
+    while True:   # Zotero sends at most 100 at a time
+        page = json.loads(zotero_get("collections", limit=100, start=start, format="json"))
+        found += page
+        if len(page) < 100:
+            break
+        start += 100
+    children = {}
+    for c in found:
+        data = c.get("data", {})
+        children.setdefault(data.get("parentCollection") or False, []).append(
+            (data.get("name", "?"), c["key"]))
+    ordered = []
+
+    def add(parent, depth):
+        for name, key in sorted(children.get(parent, []), key=lambda x: x[0].lower()):
+            ordered.append((name, key, depth))
+            add(key, depth + 1)
+    add(False, 0)
+    return ordered
+
+
+def bbt_call(method, *params):
+    """Call Better BibTeX's JSON-RPC interface; raises on any error."""
+    body = json.dumps({"jsonrpc": "2.0", "method": method, "params": list(params), "id": 1})
+    request = urllib.request.Request(BBT_RPC, data=body.encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        reply = json.loads(response.read().decode("utf-8"))
+    if "error" in reply:
+        raise RuntimeError(reply["error"].get("message", "Better BibTeX error"))
+    return reply.get("result")
+
+
+def citekeys_for(item_keys):
+    """Better BibTeX citation keys for Zotero item keys: {item key: citekey}."""
+    if not item_keys:
+        return {}
+    result = bbt_call("item.citationkey", item_keys) or {}
+    if not any(result.values()):   # some versions want "libraryID:key"
+        result = bbt_call("item.citationkey", [f"1:{k}" for k in item_keys]) or {}
+    found = {}
+    for k in item_keys:   # replies may be keyed "ABCD1234" or "1:ABCD1234"
+        cite = result.get(k) or next((v for rk, v in result.items()
+                                      if rk.endswith(":" + k)), None)
+        if cite:
+            found[k] = cite
+    return found
+
+
+def in_background(work, done):
+    """Run work() on another thread, then done(result, error) back on the
+    main one, so the window never waits on Zotero."""
+    def run():
+        try:
+            result, error = work(), None
+        except Exception as e:   # network errors, bad replies: reported to done()
+            result, error = None, e
+        GLib.idle_add(lambda: done(result, error) and False)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def csl_to_markdown(entry):
+    """One formatted bibliography entry from Zotero (HTML) as Markdown."""
+    s = re.sub(r"<(i|em)>(.*?)</\1>", r"*\2*", entry, flags=re.S)
+    s = re.sub(r'<span style="font-style:\s*italic;?">(.*?)</span>', r"*\1*", s, flags=re.S)
+    s = re.sub(r"<(b|strong)>(.*?)</\1>", r"**\2**", s, flags=re.S)
+    s = re.sub(r"<br\s*/?>|</?div[^>]*>", " ", s)   # block pieces are separated by a space
+    s = html.unescape(re.sub(r"<[^>]+>", "", s))      # inline tags just vanish
+    s = re.sub(r"\s+", " ", s).strip()
+    # A numbered entry ("1. Orwell…") would otherwise turn into a Markdown list.
+    return re.sub(r"^(\d+)\.", r"\1\\.", s)
+
+
 def markdown_text(source):
     """Rough visible text of a piece of Markdown, for counting a selection."""
     source = re.sub(r"\]\([^)]*\)", " ", source)            # link and image URLs
@@ -304,10 +449,16 @@ class Doc:
         if Gspell:
             Gspell.TextView.get_from_gtk_text_view(self.editor).basic_setup()
         self.dim_tag = self.buffer.create_tag("galley-dim")   # for focus mode
+        # Table rows never wrap, so tidied tables stay lined up whatever the
+        # line length; a table wider than the pane scrolls sideways instead.
+        self.nowrap_tag = self.buffer.create_tag("galley-nowrap", wrap_mode=Gtk.WrapMode.NONE)
+        self.nowrap_blocks = []
         self.buffer.connect("changed", win._on_text_changed)
         self.buffer.connect("modified-changed", lambda _b: win._update_title())
         self.buffer.connect("mark-set", win._on_mark_set)
         self.editor.connect("key-press-event", win._on_editor_key)
+        # connect_after: run once the spell checker has added its own items.
+        self.editor.connect_after("populate-popup", win._on_populate_popup)
         self.editor.connect("size-allocate", win._on_editor_size)
         self.scroller = Gtk.ScrolledWindow()
         self.scroller.add(self.editor)
@@ -389,11 +540,11 @@ class Window(Gtk.Window):
                                             tooltip_text="Show or hide the preview (Ctrl+Shift+P)")
         self.preview_btn.connect("toggled", lambda b: self.set_preview(b.get_active()))
         self.header.pack_end(self.preview_btn)
-        self.outline_btn = Gtk.ToggleButton(label="Outline",
-                                            active=bool(settings.get("outline", False)),
-                                            tooltip_text="Show or hide the outline (F9)")
-        self.outline_btn.connect("toggled", lambda b: self.show_outline(b.get_active()))
-        self.header.pack_end(self.outline_btn)
+        self.panel_btn = Gtk.ToggleButton(label="Panel",
+                                          active=bool(settings.get("panel", settings.get("outline", False))),
+                                          tooltip_text="Show or hide the side panel (F9)")
+        self.panel_btn.connect("toggled", lambda b: self.show_panel(b.get_active()))
+        self.header.pack_end(self.panel_btn)
 
         # Tabs of editors.
         self.notebook = Gtk.Notebook(scrollable=True, show_border=False)
@@ -403,16 +554,26 @@ class Window(Gtk.Window):
         self.outline = Gtk.ListBox(activate_on_single_click=True)
         self.outline.get_style_context().add_class("galley-outline")
         self.outline.connect("row-activated", self._on_outline_row)
-        outline_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                            width_request=220)
+        outline_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         outline_scroll.add(self.outline)
-        self.outline_revealer = Gtk.Revealer(
-            transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT,
-            reveal_child=bool(settings.get("outline", False)))
-        self.outline_revealer.add(outline_scroll)
-        editor_area = Gtk.Box()
-        editor_area.pack_start(self.outline_revealer, False, False, 0)
-        editor_area.pack_start(self.notebook, True, True, 0)
+
+        # The side panel (F9): Outline or Citations, chosen at its top.
+        self.panel_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.panel_stack.add_titled(outline_scroll, "outline", "Outline")
+        self.panel_stack.add_titled(self._citations_page(), "citations", "Citations")
+        switcher = Gtk.StackSwitcher(stack=self.panel_stack, halign=Gtk.Align.CENTER,
+                                     margin_top=4, margin_bottom=4)
+        switcher.get_style_context().add_class("galley-switcher")
+        self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=150)
+        self.panel.pack_start(switcher, False, False, 0)
+        self.panel.pack_start(self.panel_stack, True, True, 0)
+        # Drag the divider to resize the panel; its width is remembered.
+        editor_area = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL,
+                                position=settings.get("panel_width", 260))
+        editor_area.pack1(self.panel, resize=False, shrink=False)
+        editor_area.pack2(self.notebook, resize=True, shrink=False)
+        self.panel_width_id = 0
+        editor_area.connect("notify::position", self._on_panel_resized)
 
         # Find bar (Ctrl+F) above the tabs; it searches the current tab.
         self.search_entry = Gtk.SearchEntry(placeholder_text="Find", width_chars=28)
@@ -483,7 +644,7 @@ class Window(Gtk.Window):
                         ("<Control>Tab", lambda: self.cycle_tab(1)),
                         ("<Control><Shift>ISO_Left_Tab", lambda: self.cycle_tab(-1)),
                         ("<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_btn.get_active())),
-                        ("F9", lambda: self.outline_btn.set_active(not self.outline_btn.get_active())),
+                        ("F9", lambda: self.panel_btn.set_active(not self.panel_btn.get_active())),
                         ("<Control>question", self.show_shortcuts), ("F1", self.show_shortcuts),
                         ("F11", lambda: self.focus_item.set_active(not self.focus_item.get_active())),
                         ("<Control>plus", lambda: self.set_zoom(+1)),
@@ -525,6 +686,10 @@ class Window(Gtk.Window):
     def show_all(self):
         super().show_all()
         self.set_preview(self.preview_on)   # hide the preview if it was hidden last time
+        self.panel.set_visible(self.panel_btn.get_active())
+        self.panel_stack.set_visible_child_name(load_settings().get("panel_page", "outline"))
+        self.panel_stack.connect("notify::visible-child-name", self._on_panel_page)
+        self._on_panel_page(self.panel_stack, None, save=False)
 
     # --- Tabs -----------------------------------------------------------
     # The rest of the program works on "the current document" through these.
@@ -652,6 +817,7 @@ class Window(Gtk.Window):
                  self._item("Smaller Text", lambda: self.set_zoom(-1), "<Control>minus"),
                  self._item("Normal Text Size", lambda: self.set_zoom(0)),
                  self._submenu("Line Length", self._line_length_items()),
+                 self._submenu("Bibliography Style", self._style_items()),
                  None]
         if GtkSource:
             items.append(self._submenu("Editor Theme", self._theme_items()))
@@ -752,6 +918,7 @@ class Window(Gtk.Window):
         if GtkSource:
             self.buffer.begin_not_undoable_action()
         self.buffer.set_text(content)
+        self.doc.nowrap_blocks = None   # new text: mark its tables again
         if GtkSource:
             self.buffer.end_not_undoable_action()
         self.buffer.set_modified(False)
@@ -979,7 +1146,7 @@ class Window(Gtk.Window):
     # --- Find -----------------------------------------------------------
     def open_search(self):
         # Start with the selected text, if it's a short single line.
-        if self.buffer.get_has_selection():
+        if self.buffer.get_selection_bounds():
             picked = self.buffer.get_text(*self.buffer.get_selection_bounds(), True)
             if picked and "\n" not in picked and len(picked) < 100:
                 self.search_entry.set_text(picked)
@@ -1013,7 +1180,7 @@ class Window(Gtk.Window):
             self._update_search_count()
             return
         buf = self.buffer
-        if buf.get_has_selection():
+        if buf.get_selection_bounds():
             start, end = buf.get_selection_bounds()
         else:
             start = end = buf.get_iter_at_mark(buf.get_insert())
@@ -1053,7 +1220,7 @@ class Window(Gtk.Window):
             self.search_count.set_text("No matches")
             return
         pos = -1
-        if self.buffer.get_has_selection():
+        if self.buffer.get_selection_bounds():
             pos = self.search_ctx.get_occurrence_position(*self.buffer.get_selection_bounds())
         self.search_count.set_text(f"{pos} of {total}" if pos > 0 else f"{total} matches")
 
@@ -1075,6 +1242,9 @@ class Window(Gtk.Window):
             ("Block quote", "<Control><Shift>q", self.toggle_quote),
             None,
             ("Tidy table", "<Control><Shift>t", self.tidy_table),
+            ("Insert table", "<Control><Alt>t", self.insert_table),
+            None,
+            ("Link to Zotero item", "<Control><Shift>k", self.link_zotero),
         ]
 
     def format_actions_flat(self):
@@ -1083,7 +1253,7 @@ class Window(Gtk.Window):
     def _target_range(self):
         """The selection, or else the word at the cursor (may be empty)."""
         buf = self.buffer
-        if buf.get_has_selection():
+        if buf.get_selection_bounds():
             return buf.get_selection_bounds()
         start = buf.get_iter_at_mark(buf.get_insert())
         end = start.copy()
@@ -1157,7 +1327,7 @@ class Window(Gtk.Window):
     def insert_link(self):
         """Turn the selection into [text](url), selecting the part to fill in."""
         buf = self.buffer
-        if buf.get_has_selection():
+        if buf.get_selection_bounds():
             start, end = buf.get_selection_bounds()
             text = buf.get_text(start, end, True)
         else:
@@ -1183,7 +1353,7 @@ class Window(Gtk.Window):
 
     def _selected_lines(self):
         buf = self.buffer
-        if buf.get_has_selection():
+        if buf.get_selection_bounds():
             start, end = buf.get_selection_bounds()
         else:
             start = end = buf.get_iter_at_mark(buf.get_insert())
@@ -1323,6 +1493,7 @@ class Window(Gtk.Window):
         self.doc.stats = text_stats(html_text(body))
         self.update_stats()
         self.update_outline()
+        self.update_table_wrap()
         script = UPDATE_JS + "mdpUpdate(%s, %s, %s, %d, %s);" % (
             json.dumps(css), json.dumps(body),
             "true" if follow else "false", self.doc.uid,
@@ -1355,7 +1526,8 @@ class Window(Gtk.Window):
         try:
             Gtk.show_uri_on_window(self, uri, Gdk.CURRENT_TIME)
         except GLib.Error:
-            pass
+            if uri.startswith("zotero:"):
+                self._flash("No program is set to open zotero: links")
         return True
 
     # --- Layout -------------------------------------------------------
@@ -1380,9 +1552,29 @@ class Window(Gtk.Window):
     ATX = re.compile(r"(#{1,6})[ \t]+(.+?)[ \t#]*$")
     FENCE = re.compile(r"[ \t]*(```|~~~)")
 
-    def show_outline(self, on):
-        self.outline_revealer.set_reveal_child(on)
-        self._save_setting("outline", on)
+    def _on_panel_resized(self, paned, _pspec):
+        # Save once the dragging stops, rather than on every pixel.
+        if self.panel_width_id:
+            GLib.source_remove(self.panel_width_id)
+        self.panel_width_id = GLib.timeout_add(500, self._save_panel_width, paned)
+
+    def _save_panel_width(self, paned):
+        self.panel_width_id = 0
+        if self.panel.get_visible():
+            self._save_setting("panel_width", paned.get_position())
+        return False
+
+    def _on_panel_page(self, stack, _pspec, save=True):
+        page = stack.get_visible_child_name()
+        if save:
+            self._save_setting("panel_page", page)
+        if page == "citations" and self.panel_btn.get_active():
+            self.load_collections()   # so the collection menu is ready when opened
+
+    def show_panel(self, on):
+        if not self.focus_mode:
+            self.panel.set_visible(on)
+        self._save_setting("panel", on)
         if on:
             self.update_outline()
 
@@ -1408,7 +1600,7 @@ class Window(Gtk.Window):
         return found
 
     def update_outline(self):
-        if not (self.doc and self.outline_revealer.get_reveal_child()):
+        if not (self.doc and self.panel_btn.get_active()):
             return
         entries = self.headings(self.text())
         if entries == self.outline_entries:
@@ -1456,13 +1648,13 @@ class Window(Gtk.Window):
         self.stats_label.set_visible(not on)
         if on:
             self.view.set_visible(False)
-            self.outline_revealer.set_visible(False)
+            self.panel.set_visible(False)
             self.fullscreen()
             self.update_dimming()
             self.update_columns()
         else:
             self.unfullscreen()
-            self.outline_revealer.set_visible(True)
+            self.panel.set_visible(self.panel_btn.get_active())
             for d in self.docs.values():
                 d.buffer.remove_tag(d.dim_tag, d.buffer.get_start_iter(), d.buffer.get_end_iter())
             self.update_columns()
@@ -1576,6 +1768,9 @@ class Window(Gtk.Window):
             f".galley-outline label {{ font-size: {size * 0.9:.1f}pt; }}"
             ".galley-outline row { min-height: 0; padding: 0; }"
             ".galley-outline-top { font-weight: bold; }"
+            # The panel's Outline / Citations buttons: compact.
+            f".galley-switcher button {{ min-height: 0; min-width: 0; padding: 1px 10px; "
+            f"font-size: {size * 0.85:.1f}pt; }}"
             # Let the menus sit in the header bar like plain text.
             "headerbar menubar { background: none; border: none; box-shadow: none; }"
         ).encode())
@@ -1596,6 +1791,54 @@ class Window(Gtk.Window):
         if key == Gdk.KEY_ISO_Left_Tab or (key == Gdk.KEY_Tab and state == Gdk.ModifierType.SHIFT_MASK):
             return self._tab(forward=False)
         return False
+
+    # Items to leave out of the right-click menu: switching the keyboard's
+    # input method or the spell checker's language, and inserting invisible
+    # Unicode control characters, none of which help in writing Markdown.
+    UNWANTED_POPUP = ("language", "input method", "unicode control")
+
+    def _on_populate_popup(self, _view, popup):
+        if not isinstance(popup, Gtk.Menu):
+            return
+        for child in popup.get_children():
+            label = child.get_label() if isinstance(child, Gtk.MenuItem) else None
+            label = (label or "").replace("_", "").lower()
+            if any(word in label for word in self.UNWANTED_POPUP):
+                popup.remove(child)
+        # Formatting for the selection, or the word at the cursor.
+        paragraph = self._submenu("Paragraph", [
+            self._item("Heading 1", lambda: self.set_heading(1), "<Control>1"),
+            self._item("Heading 2", lambda: self.set_heading(2), "<Control>2"),
+            self._item("Heading 3", lambda: self.set_heading(3), "<Control>3"),
+            self._item("Normal Text", lambda: self.set_heading(0), "<Control>0"),
+            None,
+            self._item("Bulleted List", lambda: self.toggle_list("bullet"), "<Control><Shift>l"),
+            self._item("Numbered List", lambda: self.toggle_list("number"), "<Control><Shift>o"),
+            self._item("Block Quote", self.toggle_quote, "<Control><Shift>q"),
+        ])
+        table = self._submenu("Table", [
+            self._item("Insert Table…", self.insert_table, "<Control><Alt>t"),
+            self._item("Tidy This Table", self.tidy_table, "<Control><Shift>t"),
+            self._item("Tidy All Tables", self.tidy_all_tables),
+        ])
+        for item in [None,
+                     self._item("Bold", lambda: self.toggle_wrap("**"), "<Control>b"),
+                     self._item("Italic", lambda: self.toggle_wrap("*"), "<Control>i"),
+                     self._item("Inline Code", lambda: self.toggle_wrap("`"), "<Control>grave"),
+                     self._item("Link", self.insert_link, "<Control>k"),
+                     paragraph, table, self._zotero_submenu()]:
+            popup.append(item or Gtk.SeparatorMenuItem())
+        # Tidy up separators left doubled, or at either end, by the removals.
+        previous = None
+        for child in popup.get_children():
+            if isinstance(child, Gtk.SeparatorMenuItem) and (previous is None or
+                                                            isinstance(previous, Gtk.SeparatorMenuItem)):
+                popup.remove(child)
+                continue
+            previous = child
+        if isinstance(previous, Gtk.SeparatorMenuItem):
+            popup.remove(previous)
+        popup.show_all()
 
     def _current_line(self):
         buf = self.buffer
@@ -1700,54 +1943,188 @@ class Window(Gtk.Window):
     def _is_separator_row(self, it):
         return bool(re.fullmatch(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*", self._line_text(it)))
 
-    def tidy_table(self):
-        """Line up the columns of the table the cursor is in."""
-        buf = self.buffer
-        line_no = buf.get_iter_at_mark(buf.get_insert()).get_line()
-        total = buf.get_line_count()
-        def text_of(n):
-            return self._line_text(buf.get_iter_at_line(n))
-        if "|" not in text_of(line_no):
-            self._flash("Put the cursor in a table first")
-            return
-        first = line_no
-        while first > 0 and "|" in text_of(first - 1) and text_of(first - 1).strip():
-            first -= 1
-        last = line_no
-        while last + 1 < total and "|" in text_of(last + 1) and text_of(last + 1).strip():
-            last += 1
-        rows = []
-        for n in range(first, last + 1):
-            inner = text_of(n).strip()
-            inner = inner[1:] if inner.startswith("|") else inner
-            inner = inner[:-1] if inner.endswith("|") and not inner.endswith("\\|") else inner
-            rows.append([c.strip() for c in re.split(r"(?<!\\)\|", inner)])
+    @staticmethod
+    def split_cells(line):
+        """A table row's cells. A | inside `code`, or escaped with a backslash, doesn't split."""
+        inner = line.strip()
+        if inner.startswith("|"):
+            inner = inner[1:]
+        if inner.endswith("|") and not inner.endswith("\\|"):
+            inner = inner[:-1]
+        cells, cell, in_code, i = [], "", False, 0
+        while i < len(inner):
+            c = inner[i]
+            if c == "\\" and i + 1 < len(inner):
+                cell += inner[i:i + 2]
+                i += 2
+                continue
+            if c == "`":
+                in_code = not in_code
+            if c == "|" and not in_code:
+                cells.append(cell.strip())
+                cell = ""
+            else:
+                cell += c
+            i += 1
+        cells.append(cell.strip())
+        return cells
+
+    @staticmethod
+    def is_separator(cells):
+        return all(re.fullmatch(r":?-+:?", c) for c in cells)
+
+    @classmethod
+    def format_table(cls, lines):
+        """Rows lined up in columns, padded so every row has every column."""
+        rows = [cls.split_cells(line) for line in lines]
+        sep = [cls.is_separator(r) for r in rows]   # before padding adds empty cells
         cols = max(len(r) for r in rows)
         rows = [r + [""] * (cols - len(r)) for r in rows]
-        sep = [all(re.fullmatch(r":?-+:?", c) for c in r) for r in rows]
         widths = [max([3] + [len(r[c]) for r, is_sep in zip(rows, sep) if not is_sep])
                   for c in range(cols)]
         out = []
         for r, is_sep in zip(rows, sep):
             if is_sep:
-                cells = []
-                for c, w in zip(r, widths):
-                    left, right = c.startswith(":"), c.endswith(":")
-                    cells.append((":" if left else "-") + "-" * (w - 2) + (":" if right else "-"))
+                cells = [(":" if c.startswith(":") else "-") + "-" * (w - 2) +
+                         (":" if c.endswith(":") else "-") for c, w in zip(r, widths)]
             else:
                 cells = [c.ljust(w) for c, w in zip(r, widths)]
             out.append("| " + " | ".join(cells) + " |")
+        return out
+
+    def update_table_wrap(self):
+        """Mark the current tab's table rows so they don't wrap."""
+        doc = self.doc
+        blocks = self.table_blocks(self.text().split("\n"))
+        if blocks == doc.nowrap_blocks:
+            return
+        buf = doc.buffer
+        buf.remove_tag(doc.nowrap_tag, buf.get_start_iter(), buf.get_end_iter())
+        for first, last in blocks:
+            start = buf.get_iter_at_line(first)
+            end = buf.get_iter_at_line(last)
+            if not end.ends_line():
+                end.forward_to_line_end()
+            buf.apply_tag(doc.nowrap_tag, start, end)
+        doc.nowrap_blocks = blocks
+
+    def _replace_lines(self, first, last, new_lines):
+        self.doc.nowrap_blocks = None   # the new lines need marking again
+        buf = self.buffer
         start = buf.get_iter_at_line(first)
         end = buf.get_iter_at_line(last)
         if not end.ends_line():
             end.forward_to_line_end()
-        buf.begin_user_action()
         buf.delete(start, end)
-        buf.insert(buf.get_iter_at_line(first), "\n".join(out))
+        buf.insert(buf.get_iter_at_line(first), "\n".join(new_lines))
+
+    def tidy_table(self):
+        """Line up the columns of the table the cursor is in."""
+        buf = self.buffer
+        line_no = buf.get_iter_at_mark(buf.get_insert()).get_line()
+        lines = self.text().split("\n")
+        if "|" not in lines[line_no]:
+            self._flash("Put the cursor in a table first")
+            return
+        first = line_no
+        while first > 0 and "|" in lines[first - 1] and lines[first - 1].strip():
+            first -= 1
+        last = line_no
+        while last + 1 < len(lines) and "|" in lines[last + 1] and lines[last + 1].strip():
+            last += 1
+        buf.begin_user_action()
+        self._replace_lines(first, last, self.format_table(lines[first:last + 1]))
         buf.end_user_action()
         cursor = buf.get_iter_at_line(line_no)
         cursor.forward_chars(2)
         buf.place_cursor(cursor)
+
+    def table_blocks(self, lines):
+        """(first, last) line numbers of each table, outside code blocks."""
+        blocks, fence, n = [], None, 0
+        while n < len(lines):
+            m = self.FENCE.match(lines[n])
+            if m:
+                fence = None if fence == m.group(1) else (fence or m.group(1))
+                n += 1
+                continue
+            if fence or "|" not in lines[n] or not lines[n].strip():
+                n += 1
+                continue
+            first = n
+            while n + 1 < len(lines) and "|" in lines[n + 1] and lines[n + 1].strip():
+                n += 1
+            # A real table has a header and a --- row beneath it.
+            if n > first and any(self.is_separator(self.split_cells(l))
+                                 for l in lines[first:n + 1]):
+                blocks.append((first, n))
+            n += 1
+        return blocks
+
+    def tidy_all_tables(self):
+        """Line up every table in the document."""
+        lines = self.text().split("\n")
+        blocks = self.table_blocks(lines)
+        if not blocks:
+            self._flash("No tables to tidy")
+            return
+        buf = self.buffer
+        cursor_line = buf.get_iter_at_mark(buf.get_insert()).get_line()
+        buf.begin_user_action()
+        for first, last in reversed(blocks):   # bottom up, so line numbers stay valid
+            self._replace_lines(first, last, self.format_table(lines[first:last + 1]))
+        buf.end_user_action()
+        buf.place_cursor(buf.get_iter_at_line(min(cursor_line, buf.get_line_count() - 1)))
+        self._flash(f"Tidied {len(blocks)} table{'s' if len(blocks) != 1 else ''}")
+
+    def insert_table(self):
+        """Ask for a size, then insert an empty table at the cursor."""
+        dlg = Gtk.Dialog(title="Insert Table", transient_for=self, modal=True)
+        dlg.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("_Insert", Gtk.ResponseType.OK)
+        dlg.set_default_response(Gtk.ResponseType.OK)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8, margin=18)
+        cols = Gtk.SpinButton.new_with_range(1, 12, 1)
+        cols.set_value(3)
+        rows = Gtk.SpinButton.new_with_range(1, 60, 1)
+        rows.set_value(3)
+        for spin in (cols, rows):
+            spin.set_activates_default(True)
+        grid.attach(Gtk.Label(label="Columns", xalign=0), 0, 0, 1, 1)
+        grid.attach(cols, 1, 0, 1, 1)
+        grid.attach(Gtk.Label(label="Rows, below the header", xalign=0), 0, 1, 1, 1)
+        grid.attach(rows, 1, 1, 1, 1)
+        dlg.get_content_area().add(grid)
+        dlg.show_all()
+        ok = dlg.run() == Gtk.ResponseType.OK
+        n_cols, n_rows = cols.get_value_as_int(), rows.get_value_as_int()
+        dlg.destroy()
+        if not ok:
+            return
+        raw = ["| " + " | ".join(f"Column {c + 1}" for c in range(n_cols)) + " |",
+               "|" + "---|" * n_cols]
+        raw += ["|" + " |" * n_cols] * n_rows
+        table = self.format_table(raw)
+        buf = self.buffer
+        if buf.get_selection_bounds():
+            buf.delete(*buf.get_selection_bounds())
+        cursor = buf.get_iter_at_mark(buf.get_insert())
+        # Tables need a blank line before and after them.
+        before = "" if cursor.starts_line() else "\n"
+        line_start = cursor.copy()
+        line_start.set_line_offset(0)
+        if line_start.get_line() > 0 and (before or self._line_text(cursor).strip()):
+            before += "\n"
+        start_offset = cursor.get_offset() + len(before)
+        buf.begin_user_action()
+        buf.insert_at_cursor(before + "\n".join(table) + "\n\n")
+        buf.end_user_action()
+        # Select "Column 1", ready to type the first heading.
+        first = buf.get_iter_at_offset(start_offset + 2)
+        last = first.copy()
+        last.forward_chars(len("Column 1"))
+        buf.select_range(first, last)
+        self.editor.scroll_mark_onscreen(buf.get_insert())
 
     # --- Sessions and autosave ---------------------------------------------
     def _on_delete(self, *_args):
@@ -1890,6 +2267,397 @@ class Window(Gtk.Window):
             return
         self._flash(f"Exported {Path(path).name}")
 
+    # --- Zotero ----------------------------------------------------------
+    def _style_items(self):
+        current = load_settings().get("zotero_style", ZOTERO_STYLES[0][0])
+        items, group = [], None
+        for style_id, name, _heading in ZOTERO_STYLES:
+            item = self._item(name, kind="radio", group=group)
+            group = group or item
+            item.set_active(style_id == current)
+            item.connect("toggled", lambda i, sid=style_id:
+                         i.get_active() and self._save_setting("zotero_style", sid))
+            items.append(item)
+        return items
+
+    def _zotero_submenu(self):
+        items = [self._item("Find in Citations Panel…", self.link_zotero, "<Control><Shift>k")]
+        link = self._zotero_link_at_cursor()
+        if link:
+            items.append(self._item("Open in Zotero", lambda: self._open_uri(link)))
+        items += [None, self._item("Insert or Update Bibliography", self.insert_bibliography)]
+        return self._submenu("Zotero", items)
+
+    def _zotero_link_at_cursor(self):
+        """The zotero: address of the Markdown link the cursor is in, if any."""
+        _start, _cursor, _end, line, col = self._current_line()
+        for m in ZOTERO_MD_LINK.finditer(line):
+            if m.start() <= col <= m.end():
+                return m.group(1)
+        return None
+
+    def _open_uri(self, uri):
+        try:
+            Gtk.show_uri_on_window(self, uri, Gdk.CURRENT_TIME)
+        except GLib.Error:
+            self._flash("No program is set to open zotero: links")
+
+    def _citations_page(self):
+        """Search your Zotero library and link the selected text to an item."""
+        self.cite_entry = Gtk.SearchEntry(placeholder_text="Search Zotero",
+                                          margin_start=6, margin_end=6)
+        self.cite_status = Gtk.Label(xalign=0, wrap=True, margin_start=8, margin_end=8,
+                                     margin_top=4, margin_bottom=4,
+                                     label="Select some text, then choose an item to link it to.")
+        self.cite_status.get_style_context().add_class("dim-label")
+        self.cite_results = Gtk.ListBox(activate_on_single_click=False)
+        self.cite_results.get_style_context().add_class("galley-outline")
+        self.cite_results.connect("row-activated", lambda _b, row: self.link_citation(row))
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.add(self.cite_results)
+        link_btn = Gtk.Button(label="Link Selected Text", tooltip_text="Or double-click an item")
+        link_btn.connect("clicked", lambda _b: self.link_citation(self.cite_results.get_selected_row()))
+        bib_btn = Gtk.Button(label="Update Bibliography",
+                             tooltip_text="Insert or update the bibliography of linked items")
+        bib_btn.connect("clicked", lambda _b: self.insert_bibliography())
+        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=6)
+        buttons.pack_start(link_btn, False, False, 0)
+        buttons.pack_start(bib_btn, False, False, 0)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        page.pack_start(self.cite_entry, False, False, 0)
+        page.pack_start(self.cite_status, False, False, 0)
+        page.pack_start(scroller, True, True, 0)
+        page.pack_start(buttons, False, False, 0)
+
+        # The drop-down of search options and suggestions under the search box.
+        # Not modal, so typing carries on in the search box while it's open.
+        self.cite_pop_list = Gtk.ListBox(activate_on_single_click=True)
+        self.cite_pop_list.get_style_context().add_class("galley-outline")
+        self.cite_pop_list.connect("row-activated", lambda _b, row: self._apply_suggestion(row))
+        self.cite_pop = Gtk.Popover(relative_to=self.cite_entry, modal=False,
+                                    position=Gtk.PositionType.BOTTOM)
+        self.cite_pop.add(self.cite_pop_list)
+
+        self.cite_search = {"seq": 0, "timer": 0, "tag_seq": 0}
+        self.collections = None   # loaded from Zotero when first needed
+        self.cite_entry.connect("search-changed", self._on_cite_search_changed)
+        self.cite_entry.connect("changed", lambda _e: self._update_suggestions())
+        self.cite_entry.connect("focus-in-event", lambda *_a: self._update_suggestions() and False)
+        self.cite_entry.connect("focus-out-event", lambda *_a: GLib.timeout_add(
+            200, self._hide_suggestions_unless_focused) and False)
+        self.cite_entry.connect("activate", lambda _e: self.link_citation(
+            self.cite_results.get_selected_row()))
+        self.cite_entry.connect("key-press-event", self._on_cite_entry_key)
+        return page
+
+    def link_zotero(self):
+        """Ctrl+Shift+K: open the Citations panel, searching for the selected text."""
+        bounds = self.buffer.get_selection_bounds()
+        selected = self.buffer.get_text(*bounds, True).strip() if bounds else ""
+        self.panel_btn.set_active(True)
+        self.panel_stack.set_visible_child_name("citations")
+        if selected and "\n" not in selected:
+            self.cite_entry.set_text(selected[:80])   # searching starts by itself
+        self.cite_entry.grab_focus()
+        self.cite_entry.set_position(-1)
+
+    def load_collections(self):
+        if self.collections is None:
+            in_background(fetch_collections, lambda found, error:
+                          setattr(self, "collections", found) if not error else None)
+
+    # The drop-down: operators when you start a new word, then values for
+    # tag:, collection: and type:.
+    def _current_token(self):
+        m = re.search(r'(\w+:"[^"]*|\S*)$', self.cite_entry.get_text())
+        return m.group(1) if m else ""
+
+    def _update_suggestions(self):
+        token = self._current_token()
+        rows = []
+        if ":" in token:
+            op, _sep, value = token.partition(":")
+            op, value = op.lower(), value.lstrip('"').lower()
+            if op == "collection":
+                self.load_collections()
+                for name, _key, depth in (self.collections or []):
+                    if value in name.lower():
+                        rows.append(("value", op, name, "    " * depth + name))
+            elif op == "type":
+                rows = [("value", op, t, t) for t in ITEM_TYPES if t.startswith(value)]
+            elif op == "tag":
+                self._suggest_tags(value)
+                return
+        elif not token.startswith("#"):
+            rows = [("op", name, name, f"{name}  <small>{desc}</small>")
+                    for name, desc in CITE_OPERATORS if name.startswith(token.lower())]
+        self._show_suggestions(rows[:20])
+
+    def _suggest_tags(self, prefix):
+        self.cite_search["tag_seq"] += 1
+        seq = self.cite_search["tag_seq"]
+
+        def work():
+            params = dict(limit=20, format="json")
+            if prefix:
+                params["q"] = prefix
+            return [t.get("tag") for t in json.loads(zotero_get("tags", **params)) if t.get("tag")]
+
+        def done(tags, error):
+            if seq == self.cite_search["tag_seq"] and not error:
+                self._show_suggestions([("value", "tag", t, t) for t in tags])
+        in_background(work, done)
+
+    def _show_suggestions(self, rows):
+        for child in self.cite_pop_list.get_children():
+            self.cite_pop_list.remove(child)
+        if not rows or not self.cite_entry.has_focus():
+            self.cite_pop.popdown()
+            return
+        for kind, op, value, text in rows:
+            label = Gtk.Label(xalign=0, margin_start=8, margin_end=8, margin_top=3, margin_bottom=3)
+            label.set_markup(text if kind == "op" else GLib.markup_escape_text(text))
+            row = Gtk.ListBoxRow()
+            row.add(label)
+            row.suggestion = (kind, op, value)
+            self.cite_pop_list.add(row)
+        self.cite_pop_list.show_all()
+        self.cite_pop_list.unselect_all()
+        self.cite_pop.popup()
+
+    def _hide_suggestions_unless_focused(self):
+        if not (self.cite_entry.has_focus() or self.cite_pop_list.get_focus_child()):
+            self.cite_pop.popdown()
+        return False
+
+    def _apply_suggestion(self, row):
+        """Put the chosen operator, or operator and value, into the search."""
+        if row is None:
+            return
+        kind, op, value = row.suggestion
+        text = self.cite_entry.get_text()
+        base = text[:len(text) - len(self._current_token())]
+        if kind == "op":
+            new = base + op
+        else:
+            new = base + op + ":" + (f'"{value}"' if " " in value else value) + " "
+        self.cite_entry.set_text(new)
+        self.cite_entry.grab_focus()
+        self.cite_entry.set_position(-1)
+        self._update_suggestions()
+
+    def _on_cite_entry_key(self, _entry, event):
+        key = event.keyval
+        popup = self.cite_pop.get_visible()
+        if popup and key in (Gdk.KEY_Down, Gdk.KEY_Up):
+            rows = self.cite_pop_list.get_children()
+            current = self.cite_pop_list.get_selected_row()
+            i = rows.index(current) if current in rows else -1
+            i = max(0, min(len(rows) - 1, i + (1 if key == Gdk.KEY_Down else -1)))
+            self.cite_pop_list.select_row(rows[i])
+            return True
+        if popup and key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Tab) \
+                and self.cite_pop_list.get_selected_row():
+            self._apply_suggestion(self.cite_pop_list.get_selected_row())
+            return True
+        if key == Gdk.KEY_Escape:
+            if popup:
+                self.cite_pop.popdown()
+            else:
+                self.editor.grab_focus()
+            return True
+        first = self.cite_results.get_row_at_index(0)
+        if key == Gdk.KEY_Down and first:
+            (self.cite_results.get_selected_row() or first).grab_focus()
+            return True
+        return False
+
+    def _on_cite_search_changed(self, _entry):
+        st = self.cite_search
+        if st["timer"]:
+            GLib.source_remove(st["timer"])
+        st["timer"] = GLib.timeout_add(300, self._run_cite_search)
+
+    def _run_cite_search(self):
+        st = self.cite_search
+        st["timer"] = 0
+        st["seq"] += 1
+        seq = st["seq"]
+        query = parse_cite_query(self.cite_entry.get_text())
+        words = query["words"] + query["author"] + query["title"] + query["anywhere"]
+        if not (words or query["tag"] or query["collection"] or query["type"]):
+            self._show_cite_results([], {}, None, seq)
+            return False
+        self.cite_status.set_text("Searching…")
+        params = dict(limit=50, format="json", sort="creator")
+        if words:
+            params.update(q=" ".join(words),
+                          qmode="everything" if query["anywhere"] else "titleCreatorYear")
+        if query["tag"]:
+            params["tag"] = query["tag"]   # several tags: items must have all of them
+        if query["type"]:
+            kind = query["type"][0].lower()
+            params["itemType"] = ITEM_TYPES.get(kind, kind)
+        wanted = query["collection"][0].lower() if query["collection"] else None
+        collections = self.collections
+
+        def work():
+            path = "items/top"
+            if wanted:
+                found = collections or fetch_collections()
+                match = (next((k for n, k, _d in found if n.lower() == wanted), None) or
+                         next((k for n, k, _d in found if n.lower().startswith(wanted)), None))
+                if not match:
+                    return [], {}
+                path = f"collections/{match}/items/top"
+            items = json.loads(zotero_get(path, **params))
+            # author: and title: narrow the quick search to that field.
+            for term in query["author"]:
+                t = term.lower()
+                items = [it for it in items if any(
+                    t in " ".join(filter(None, (c.get("firstName"), c.get("lastName"), c.get("name")))).lower()
+                    for c in it.get("data", {}).get("creators", []))]
+            for term in query["title"]:
+                items = [it for it in items if term.lower() in (it.get("data", {}).get("title") or "").lower()]
+            try:   # citation keys come from Better BibTeX
+                cites = citekeys_for([it["key"] for it in items])
+            except Exception:
+                cites = {}   # without it, links fall back to Zotero's item keys
+            return items, cites
+
+        in_background(work, lambda result, error: self._show_cite_results(
+            *(result or ([], {})), error, seq))
+        return False
+
+    def _show_cite_results(self, items, cites, error, seq):
+        if seq != self.cite_search["seq"]:
+            return False   # a newer search is on its way
+        for row in self.cite_results.get_children():
+            self.cite_results.remove(row)
+        if error:
+            self.cite_status.set_text(ZOTERO_HELP)
+            return False
+        if not self.cite_entry.get_text().strip():
+            self.cite_status.set_text("Select some text, then choose an item to link it to.")
+            return False
+        self.cite_status.set_text("" if items else "No matching items")
+        for it in items:
+            data, meta = it.get("data", {}), it.get("meta", {})
+            title = data.get("title") or "(untitled)"
+            who = meta.get("creatorSummary", "")
+            year = (meta.get("parsedDate") or "")[:4]
+            cite = cites.get(it["key"])
+            byline = ", ".join(x for x in (who, year) if x)
+            label = Gtk.Label(xalign=0, wrap=True, margin=6)
+            label.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>\n<small>"
+                             + GLib.markup_escape_text(byline + (f"  ·  @{cite}" if cite else ""))
+                             + "</small>")
+            row = Gtk.ListBoxRow(tooltip_text=title)
+            row.add(label)
+            row.link = (f"zotero://select/items/@{cite}" if cite
+                        else f"zotero://select/library/items/{it['key']}")
+            row.label = " ".join(x for x in (who, year) if x) or title
+            self.cite_results.add(row)
+        self.cite_results.show_all()
+        if items:
+            self.cite_results.select_row(self.cite_results.get_row_at_index(0))
+        return False
+
+    def link_citation(self, row):
+        """Make the selected text a link to the item; with no selection,
+        insert a link labelled with the author and year."""
+        if row is None:
+            return
+        buf = self.buffer
+        bounds = buf.get_selection_bounds()
+        buf.begin_user_action()
+        if bounds:
+            text = buf.get_text(*bounds, True)
+            mark = buf.create_mark(None, bounds[0], True)
+            buf.delete(*bounds)
+            buf.insert(buf.get_iter_at_mark(mark), f"[{text}]({row.link})")
+            buf.delete_mark(mark)
+        else:
+            buf.insert_at_cursor(f"[{row.label}]({row.link})")
+        buf.end_user_action()
+        self.editor.grab_focus()
+
+    def insert_bibliography(self):
+        """Build a bibliography of every Zotero item linked in the document,
+        formatted by Zotero in your chosen style. Run it again to update it."""
+        doc = self.doc
+        text = doc.text()
+        start = text.find(BIB_START)
+        end = text.find(BIB_END, start) if start != -1 else -1
+        outside = text if end == -1 else text[:start] + text[end + len(BIB_END):]
+        cites = list(dict.fromkeys(CITEKEY_LINK.findall(outside)))
+        old_keys = list(dict.fromkeys(ZOTERO_LINK.findall(outside)))
+        if not cites and not old_keys:
+            self._flash("No Zotero links in this document yet")
+            return
+        style = load_settings().get("zotero_style", ZOTERO_STYLES[0][0])
+        heading = next((h for sid, _n, h in ZOTERO_STYLES if sid == style), "Bibliography")
+        self._flash("Asking Zotero for the bibliography…")
+
+        def entries_from(page):
+            return [csl_to_markdown(part) for part in
+                    re.split(r'<div class="csl-entry"[^>]*>', page or "")[1:]]
+
+        def work():
+            keys = list(cites)
+            unkeyed = []
+            # Older links name Zotero's item keys; use their citation keys where possible.
+            try:
+                mapped = citekeys_for(old_keys)
+            except Exception:
+                mapped = {}
+            for k in old_keys:
+                if mapped.get(k) and mapped[k] not in keys:
+                    keys.append(mapped[k])
+                elif not mapped.get(k):
+                    unkeyed.append(k)
+            entries = []
+            if keys:
+                entries += entries_from(bbt_call("item.bibliography", keys,
+                                                 {"contentType": "html", "id": style}))
+            for i in range(0, len(unkeyed), 50):   # without Better BibTeX keys
+                entries += entries_from(zotero_get("items", itemKey=",".join(unkeyed[i:i + 50]),
+                                                   format="bib", style=style))
+            if unkeyed and keys:
+                entries.sort(key=lambda e: e.lower())   # two sources: sort them together
+            return entries, len(keys) + len(unkeyed)
+
+        def done(result, error):
+            if error:
+                self.error("Can’t build the bibliography", ZOTERO_HELP)
+                return
+            entries, wanted = result
+            section = (f"{BIB_START}\n## {heading}\n\n" + "\n\n".join(entries) + f"\n{BIB_END}")
+            buf = doc.buffer
+            now = doc.text()
+            s_at = now.find(BIB_START)
+            e_at = now.find(BIB_END, s_at) if s_at != -1 else -1
+            buf.begin_user_action()
+            if e_at != -1:   # replace the existing bibliography
+                buf.delete(buf.get_iter_at_offset(s_at), buf.get_iter_at_offset(e_at + len(BIB_END)))
+                buf.insert(buf.get_iter_at_offset(s_at), section)
+            else:            # a new one, at the cursor, with blank lines around it
+                cursor = buf.get_iter_at_mark(buf.get_insert())
+                before = "" if cursor.starts_line() else "\n"
+                above = cursor.copy()
+                above.set_line_offset(0)
+                if above.get_line() > 0:
+                    above.backward_line()
+                    if self._line_text(above).strip():
+                        before += "\n"
+                buf.insert(cursor, before + section + "\n")
+            buf.end_user_action()
+            missing = wanted - len(entries)
+            note = f", {missing} not found in Zotero" if missing > 0 else ""
+            self._flash(f"Bibliography: {len(entries)} item{'s' if len(entries) != 1 else ''}{note}")
+
+        in_background(work, done)
+
     # --- Window ---------------------------------------------------------
     def _on_mark_set(self, buffer, _iter, mark):
         if self.doc and buffer is self.buffer and mark.get_name() in ("insert", "selection_bound"):
@@ -1903,7 +2671,7 @@ class Window(Gtk.Window):
         if not self.doc:
             return
         words, chars = self.doc.stats
-        if self.buffer.get_has_selection():
+        if self.buffer.get_selection_bounds():
             picked = self.buffer.get_text(*self.buffer.get_selection_bounds(), True)
             sel_words, sel_chars = text_stats(markdown_text(picked))
             text = f"{sel_words:,} of {words:,} words selected   ·   {sel_chars:,} characters"

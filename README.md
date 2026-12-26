@@ -11,22 +11,51 @@
 
 ---
 
-Galley puts your Markdown on the left and a styled preview on the right. The preview updates as you type, uses any CSS stylesheet you choose, and exports to PDF with working links, footnotes and page numbers. It's a single Python file built on GTK and WebKit, which most Linux desktops already have.
+Galley puts your Markdown on the left and a styled preview on the right. The preview updates as you type, uses any CSS stylesheet you choose, and exports to PDF with working links, footnotes and page numbers. A side panel shows an outline of your document or searches your Zotero library, so you can link what you write to your sources and build a bibliography from those links. Galley is a single Python file built on GTK and WebKit, which most Linux desktops already have.
 
-<!-- Add a screenshot: save one as docs/screenshot.png and uncomment this line.
-![Galley with a syllabus open: Markdown on the left, typeset preview on the right](docs/screenshot.png)
--->
+
+![Galley with a document open: Markdown on the left, typeset preview on the right](docs/screenshot.png)
+
 
 ## Features
 
-- **Live preview** in the stylesheet of your choice, which follows your typing and scrolls to the part you're editing.
-- **Tabs** for working on several files at once; the preview shows the current one and remembers where you were in each.
-- **PDF export** in the same style, with clickable links and footnotes, page numbers and sensible page breaks.
-- **Formatting shortcuts** for bold, italics, code, links, headings, lists and quotes.
+**Writing**
+
+- **Live preview** in the stylesheet of your choice. It follows your typing, scrolls to the part you're editing, and can be hidden with one click when you just want to write.
+- **Tabs** for several files at once. The preview shows the current one and remembers where you were in each.
+- **Formatting shortcuts** and a right-click menu for bold, italics, code, links, headings, lists and quotes.
+- **Smart lists**: Enter continues a list, numbered list or quote, and ends it on an empty item. Tab and Shift+Tab indent and outdent.
+- **Tables**: insert a new table, tidy one or every table so the columns line up, and move between cells with Tab. Table rows never wrap in the editor, so tidied tables stay neat.
 - **Find** with highlighted matches and a match counter.
-- **Spell checking**, Markdown syntax highlighting, undo, and editor themes in light and dark.
-- **YAML front matter** is recognized: `title`, `subtitle`, `author` and `date` appear as a title block, and set the PDF's title and author.
-- **Remembers your setup**: the stylesheet and editor theme are kept between sessions, and recent files are a click away.
+- **Spell checking**, Markdown highlighting, undo, and editor themes in light and dark.
+- **A comfortable column**: set a maximum line length, so text stays readable in a full-screen or tiled window.
+- **Focus mode**: full screen, editor only, the current line kept mid-screen and other paragraphs dimmed.
+- **Word count**, characters and reading time, or the counts for the selected text.
+
+**Organizing**
+
+- **Outline** of the document's headings in the side panel. Click one to jump there in the editor and preview.
+- **YAML front matter**: `title`, `subtitle`, `author` and `date` appear as a title block and set the PDF's properties.
+- **Smart punctuation** in the preview and PDF: curly quotes, en and em dashes, and ellipses. Your source stays as you typed it.
+
+**Zotero**
+
+- **Link text to your sources**: select some words, search your Zotero library in the side panel, and turn them into a link to the item. Links use Better BibTeX citation keys, so they stay readable.
+- **Build a bibliography** from every item linked in the document, formatted by Zotero in Chicago, MLA or APA style. Run it again to update it.
+- **Search with options** such as `tag:`, `collection:`, `author:` and `type:`, offered in a drop-down as you type.
+
+**Getting documents out**
+
+- **PDF export** in the same style, with clickable links and footnotes, page numbers and sensible page breaks.
+- **HTML export**: a standalone web page with your stylesheet built in.
+- **Copy as formatted text**, to paste into email, Google Docs or a learning system with the formatting intact.
+
+**Not losing work**
+
+- **Session restore**: Galley reopens the tabs you had last time, with the cursor where you left it.
+- **Autosave**, if you turn it on: named files are saved 30 seconds after you stop typing.
+- **Changes from other programs** are noticed. If you have no unsaved edits the file reloads; if you do, Galley asks whether to reload or keep your version.
+- **Crash-safe saving**: a file is only replaced once the new version is completely written.
 
 ## Requirements
 
@@ -35,7 +64,8 @@ Galley is tested on Pop!_OS and should work on any recent Debian or Ubuntu syste
 - Python 3 with GTK 3 and WebKitGTK (4.1 or 4.0)
 - [Python-Markdown](https://python-markdown.github.io/)
 - [WeasyPrint](https://weasyprint.org/), for PDF export
-- Optional: GtkSourceView 4 (highlighting, themes, undo, find highlighting), gspell (spell checking) and PyYAML (front matter; a simple fallback is built in)
+- Optional: GtkSourceView 4 (highlighting, editor themes, undo, find highlighting), gspell (spell checking) and PyYAML (front matter; a simple fallback is built in)
+- Optional, for the Zotero features: [Zotero](https://www.zotero.org/) with the [Better BibTeX](https://retorque.re/zotero-better-bibtex/) plugin
 
 ## Installation
 
@@ -67,7 +97,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
 ```bash
 mkdir -p ~/.local/share/applications
-cat > ~/.local/share/applications/galley.desktop <<EOF
+cat > ~/.local/share/applications/galley.desktop <<END
 [Desktop Entry]
 Type=Application
 Name=Galley
@@ -78,7 +108,7 @@ Terminal=false
 Categories=Utility;TextEditor;
 MimeType=text/markdown;text/x-markdown;
 StartupWMClass=galley
-EOF
+END
 update-desktop-database ~/.local/share/applications
 ```
 
@@ -88,36 +118,56 @@ update-desktop-database ~/.local/share/applications
 xdg-mime default galley.desktop text/markdown
 ```
 
-## Usage
+A Flatpak build recipe is in the [`flatpak`](flatpak/) folder, with instructions in its README.
+
+## Using Galley
 
 Start Galley from your app menu, double-click a `.md` file, or run it from a terminal:
 
 ```bash
-galley                          # an empty tab
+galley                          # reopens the tabs you had last time
 galley notes.md                 # open a file
 galley week1.md week2.md        # several files, each in its own tab
-galley syllabus.md folio.css    # with a particular stylesheet
+galley essay.md folio.css       # with a particular stylesheet
 ```
 
-Choose a preview stylesheet with **Stylesheet…** and an editor theme from the drop-down in the header bar. Both are remembered.
+The header bar keeps to the essentials, leaving room to drag the window:
+
+- **File** — new tab, open, open recent, save, export PDF or HTML, copy as formatted text, close tab, quit.
+- **Settings** — focus mode, autosave, text size, line length, editor theme, stylesheet, bibliography style, and a list of keyboard shortcuts.
+- **Save** — grayed out when there's nothing to save.
+- **Panel** — shows or hides the side panel. Drag its edge to resize it.
+- **Preview** — shows or hides the preview.
+
+Right-click in the editor for formatting, tables and Zotero commands.
 
 ### Keyboard shortcuts
+
+Settings → Keyboard Shortcuts (or F1) lists them all inside Galley.
 
 | Action | Shortcut |
 |---|---|
 | New tab, open, save, save as | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S |
-| Recent files | Ctrl+R |
+| Open recent | Ctrl+R |
 | Close tab, next tab, previous tab | Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab |
+| Show or hide the preview | Ctrl+Shift+P |
+| Show or hide the side panel | F9 |
+| Focus mode (Esc to leave) | F11 |
+| Larger and smaller text | Ctrl+plus, Ctrl+minus |
+| Find, next match, previous match | Ctrl+F, F3, Shift+F3 |
 | Bold, italic, inline code | Ctrl+B, Ctrl+I, Ctrl+` |
 | Insert a link | Ctrl+K |
 | Heading level 1 to 6, normal text | Ctrl+1 to Ctrl+6, Ctrl+0 |
 | Bulleted list, numbered list, quote | Ctrl+Shift+L, Ctrl+Shift+O, Ctrl+Shift+Q |
-| Find, next match, previous match | Ctrl+F, F3, Shift+F3 |
+| Insert table, tidy table | Ctrl+Alt+T, Ctrl+Shift+T |
+| Link the selection to a Zotero item | Ctrl+Shift+K |
 | Export PDF | Ctrl+E |
+| Copy as formatted text | Ctrl+Shift+C |
 | Choose stylesheet | Ctrl+Shift+Y |
+| Keyboard shortcuts | Ctrl+? or F1 |
 | Quit | Ctrl+Q |
 
-Formatting shortcuts toggle: press Ctrl+B again to remove bold. With nothing selected they apply to the word at the cursor.
+Formatting shortcuts toggle: press Ctrl+B again to remove bold. With nothing selected they apply to the word at the cursor. In a list or table, Enter, Tab and Shift+Tab continue the list, indent it, or move between cells.
 
 ### Front matter
 
@@ -132,6 +182,44 @@ date: September 1, 2026
 ---
 ```
 
+## Zotero
+
+Galley works with the Zotero desktop app while it's running. It only reads your library; it never changes it.
+
+**Setup**
+
+1. Install the [Better BibTeX](https://retorque.re/zotero-better-bibtex/) plugin in Zotero.
+2. In Zotero's Settings → Advanced, tick **Allow other applications on this computer to communicate with Zotero**.
+
+**Linking text to a source**
+
+Select some text and press **Ctrl+Shift+K**. The side panel opens to **Citations**, already searching for what you selected. Double-click a result, press Enter, or click **Link Selected Text**, and your text becomes a link to the item:
+
+```markdown
+As [Strunk and White](zotero://select/items/@strunk1999) argue, …
+```
+
+Click the link in the preview to open the item in Zotero.
+
+**Searching**
+
+Plain words search titles and authors. Click into the search box for a drop-down of options, which combine with each other and with plain words:
+
+| Option | Finds |
+|---|---|
+| `tag:style` | Items with that tag (`#style` works too) |
+| `collection:"Plain style essay"` | Items in that collection |
+| `author:Williams` | Items by that author |
+| `title:clarity` | Items with that word in the title |
+| `type:book` | Books; also `chapter`, `article`, `thesis`, `webpage` and more |
+| `anywhere:"needless words"` | Everything, including abstracts, notes and PDF text |
+
+After `tag:`, `collection:` or `type:`, the drop-down suggests names from your library.
+
+**The bibliography**
+
+Click **Update Bibliography** in the Citations panel (or right-click → Zotero → Insert or Update Bibliography). Galley collects every Zotero item linked in the document, asks Zotero to format them, and inserts them as an ordinary Markdown section. Run it again after adding links and it replaces the old section in place. Choose the style under Settings → Bibliography Style: Chicago (notes and bibliography or author-date), MLA, or APA.
+
 ## Stylesheets and themes
 
 **Preview stylesheets** are ordinary CSS files and can live anywhere; `~/.local/share/galley/` is a tidy place for them. The repository includes:
@@ -142,19 +230,20 @@ date: September 1, 2026
 | `flexoki-book-light.css`, `flexoki-book-dark.css` | The book style in [Flexoki](https://stephango.com/flexoki) colors |
 | `flexoki-notes-light.css`, `flexoki-notes-dark.css` | A clean notes style in Fira Sans, with spaced paragraphs |
 
-The preview and the PDF use your stylesheet's screen and print rules respectively, so `@media print` and `@page` rules control the PDF: paper size, margins, page numbers and page breaks.
+The preview uses your stylesheet's screen rules and the PDF its print rules, so `@media print` and `@page` rules control the PDF: paper size, margins, page numbers and page breaks.
 
-**Editor themes** are GtkSourceView 4 style schemes. Copy them into `~/.local/share/gtksourceview-4/styles/` and restart Galley. Most gedit themes work too.
+**Editor themes** are GtkSourceView 4 style schemes. Copy them into `~/.local/share/gtksourceview-4/styles/` and restart Galley; they appear under Settings → Editor Theme. Most gedit themes work too. The repository includes Ember Light and Dark (Markdown structure in orange), Galley Braun Light and Galley Leaf.
 
 ## Known limitations
 
 - Opening a file from the Files app while Galley is running starts a second window rather than a new tab.
-- Galley doesn't notice if another program changes an open file; saving in Galley overwrites those changes.
-- The editor's Markdown highlighting colors YAML front matter as ordinary Markdown.
 - `~~strikethrough~~` isn't supported by the Markdown converter.
+- The editor's highlighting colors YAML front matter as ordinary Markdown.
+- `zotero:` links only work on a computer with your Zotero library, and `collection:` searches don't include subcollections.
+- Galley uses GTK 3 and WebKitGTK 4.1. These remain available on current distributions, but the GNOME 51 Flatpak runtime (supported until about September 2027) is the last to include them, so a move to GTK 4 is planned.
 
 ## License
 
-Galley is released under the MIT license.
+Galley is released under the [LICENSE-NAME](LICENSE) license.
 
 The Flexoki stylesheets and themes use colors from [Flexoki](https://stephango.com/flexoki) by Steph Ango, used under the MIT license.
