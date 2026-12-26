@@ -158,6 +158,36 @@ kbd { background: var(--code-bg); padding: 0.12em 0.4em; border-radius: 3px; whi
 footer { padding: 2.5rem 0 3.5rem; border-top: 1px solid var(--rule); color: var(--gray); font-size: 1rem; }
 footer p { margin: 0 0 0.4rem; }
 
+/* ---------- Zotero section ---------- */
+.zotero-grid { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 2.5rem; align-items: start; margin: 1.5rem 0 0.5rem; }
+.zotero-grid h3 { margin-top: 0; }
+table.ops { margin-top: 0.8rem; font-size: 1rem; }
+table.ops td { padding: 0.35rem 1rem 0.35rem 0; }
+table.ops td:first-child { white-space: nowrap; }
+.note { color: var(--ink-soft); font-size: 1.05rem; }
+.panel-mock {
+  margin: 0; padding: 0.6rem 0 0.8rem; border: 1px solid var(--rule); border-radius: 10px;
+  background: var(--sheet); font-family: system-ui, "Fira Sans", sans-serif; font-size: 0.78rem;
+  font-variant-numeric: lining-nums; line-height: 1.35;
+}
+.pm-switch { display: flex; justify-content: center; margin-bottom: 0.5rem; }
+.pm-switch span { border: 1px solid var(--rule); padding: 0.05rem 0.7rem; font-size: 0.72rem; color: var(--ink-soft); }
+.pm-switch span:first-child { border-radius: 4px 0 0 4px; }
+.pm-switch span:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+.pm-switch span.on { background: var(--code-bg); color: var(--ink); }
+.pm-search {
+  margin: 0 0.6rem 0.5rem; padding: 0.3rem 0.5rem; border: 1px solid var(--rule); border-radius: 5px;
+  background: var(--paper); font-family: var(--mono); font-size: 0.72rem; overflow-x: auto; white-space: nowrap;
+}
+.pm-result { padding: 0.4rem 0.8rem; }
+.pm-result b { display: block; font-weight: 600; }
+.pm-result small { color: var(--gray); font-size: 0.72rem; }
+.pm-result.on { background: var(--code-bg); }
+.pm-buttons { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.7rem 0.6rem 0; }
+.pm-buttons span { text-align: center; border: 1px solid var(--rule); border-radius: 5px; padding: 0.2rem; background: var(--paper); }
+.panel-mock figcaption { font-family: var(--serif); font-size: 0.85rem; color: var(--gray); margin: 0.8rem 0.8rem 0; font-style: italic; }
+@media (max-width: 760px) { .zotero-grid { grid-template-columns: 1fr; } }
+
 @media (max-width: 760px) {
   .demo { grid-template-columns: 1fr; }
   .demo-pane + .demo-pane { border-left: 0; border-top: 1px solid var(--rule); }
@@ -246,10 +276,43 @@ Every assignment is revised at least once, because good documents are made in th
 
 <section id="zotero">
   <h2>Writing with Zotero</h2>
-  <p class="measure">With Zotero open and the <a href="https://retorque.re/zotero-better-bibtex/">Better BibTeX</a> plugin installed, select some text and press <kbd>Ctrl+Shift+K</kbd>. The side panel searches your library for what you selected; choose an item and your words become a link to it, by citation key:</p>
+  <p class="measure">Galley’s side panel has two views: an <strong>Outline</strong> of your headings, and <strong>Citations</strong>, a search box over your Zotero library. Open it with the Panel button or <kbd>F9</kbd>, and drag its edge to make it as wide as you like.</p>
+
+  <div class="zotero-grid">
+    <div>
+      <h3>Find a source</h3>
+      <p>Select a few words in your writing, such as an author’s name or a title, and press <kbd>Ctrl+Shift+K</kbd>. The panel switches to Citations and searches for what you selected. Each result shows its title, authors, year and citation key.</p>
+      <p>Plain words search titles and authors. Click into the search box and a list of options drops down to narrow the search; after <code>tag:</code>, <code>collection:</code> or <code>type:</code>, it suggests names from your own library as you type. Options combine with each other and with plain words.</p>
+      <table class="ops">
+        <tbody>
+          <tr><td><code>tag:style</code></td><td>Items with a tag (<code>#style</code> works too)</td></tr>
+          <tr><td><code>collection:"Plain style essay"</code></td><td>Items in one collection</td></tr>
+          <tr><td><code>author:Williams</code></td><td>Items by an author</td></tr>
+          <tr><td><code>title:clarity</code></td><td>A word in the title</td></tr>
+          <tr><td><code>type:book</code></td><td>Books; also chapters, articles, theses and more</td></tr>
+          <tr><td><code>anywhere:"needless words"</code></td><td>Everything, including notes and the text of your PDFs</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <figure class="panel-mock" aria-label="The Citations panel, searching a collection for Williams">
+      <div class="pm-switch"><span>Outline</span><span class="on">Citations</span></div>
+      <div class="pm-search">collection:"Plain style essay" author:Williams</div>
+      <div class="pm-result on"><b>Style: Lessons in Clarity and Grace</b><small>Williams and Bizup, 2016 · @williams2016</small></div>
+      <div class="pm-result"><b>Style: Toward Clarity and Grace</b><small>Williams, 1990 · @williams1990</small></div>
+      <div class="pm-buttons"><span>Link Selected Text</span><span>Update Bibliography</span></div>
+      <figcaption>The Citations panel, searching one collection for one author.</figcaption>
+    </figure>
+  </div>
+
+  <h3>Link your words to it</h3>
+  <p class="measure">Double-click a result, or press Enter, and the text you selected becomes a link to that item, by its Better BibTeX citation key. Your sentence reads exactly as you wrote it, and clicking the link in the preview opens the item in Zotero.</p>
 <pre><code>As [Strunk and White](zotero://select/items/@strunk1999) argue, …</code></pre>
-  <p class="measure">Plain words search titles and authors. Click into the search box for options that narrow it, such as <code>tag:</code>, <code>collection:</code>, <code>author:</code>, <code>type:book</code>, or <code>anywhere:</code> for notes and the text of your PDFs. When you’re ready, <strong>Update Bibliography</strong> gathers every linked source and inserts a formatted bibliography as ordinary Markdown, which you can refresh at any time.</p>
-  <p class="measure">To set it up, tick “Allow other applications on this computer to communicate with Zotero” in Zotero’s Settings → Advanced. Galley only reads your library; it never changes it.</p>
+
+  <h3>Build the bibliography</h3>
+  <p class="measure">Click <strong>Update Bibliography</strong> and Galley gathers every source linked in the document, asks Zotero to format them in Chicago, MLA or APA style, and inserts the list as ordinary Markdown. Run it again after adding links and it replaces the old list in place.</p>
+
+  <p class="measure note">To set it up, install the <a href="https://retorque.re/zotero-better-bibtex/">Better BibTeX</a> plugin, and tick “Allow other applications on this computer to communicate with Zotero” in Zotero’s Settings → Advanced. Zotero needs to be open while you search or build a bibliography. Galley only reads your library; it never changes it.</p>
 </section>
 
 <section id="install">

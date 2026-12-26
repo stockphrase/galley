@@ -14,7 +14,7 @@
 Galley puts your Markdown on the left and a styled preview on the right. The preview updates as you type, uses any CSS stylesheet you choose, and exports to PDF with working links, footnotes and page numbers. A side panel shows an outline of your document or searches your Zotero library, so you can link what you write to your sources and build a bibliography from those links. Galley is a single Python file built on GTK and WebKit, which most Linux desktops already have.
 
 
-![Galley with a document open: Markdown on the left, typeset preview on the right](docs/screenshot2.png)
+![Galley with a document open: Markdown on the left, typeset preview on the right](docs/screenshot.png)
 
 
 ## Features
