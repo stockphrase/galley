@@ -357,6 +357,72 @@ def fetch_collections():
     return ordered
 
 
+# Galley draws its own header-bar icons, since not every icon theme (COSMIC's
+# included) has the standard ones. Names ending in -symbolic are recoloured by
+# GTK to match the theme's text colour, in light and dark themes alike.
+ICONS = {
+    # A window with a sidebar filled in on the right.
+    "galley-sidebar-symbolic":
+        '<path fill-rule="evenodd" d="M2.5 2h11A1.5 1.5 0 0 1 15 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-11'
+        'A1.5 1.5 0 0 1 1 12.5v-9A1.5 1.5 0 0 1 2.5 2zM2.5 3.5v9H10v-9z"/>',
+    # An eye: preview.
+    "galley-preview-symbolic":
+        '<path fill-rule="evenodd" d="M8 3C4.4 3 1.7 5.6 1 8c.7 2.4 3.4 5 7 5s6.3-2.6 7-5'
+        'c-.7-2.4-3.4-5-7-5zm0 1.5c2.5 0 4.6 1.7 5.4 3.5-.8 1.8-2.9 3.5-5.4 3.5S3.4 9.8 2.6 8'
+        'C3.4 6.2 5.5 4.5 8 4.5zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5z"/>',
+    # Three bars: the menu.
+    "galley-menu-symbolic":
+        '<rect x="2" y="3" width="12" height="2" rx="1"/><rect x="2" y="7" width="12" height="2" rx="1"/>'
+        '<rect x="2" y="11" width="12" height="2" rx="1"/>',
+}
+
+
+ICON_FILES = {}   # icon name -> its file, once written
+
+
+def install_icons():
+    """Write Galley's icons to its cache folder. They're loaded straight from
+    these files, so they don't depend on the desktop's icon theme at all."""
+    try:
+        from gi.repository import GdkPixbuf
+        if not any("svg" in f.get_mime_types()[0] for f in GdkPixbuf.Pixbuf.get_formats()
+                   if f.get_mime_types()):
+            return   # this system can't draw SVG images: use text labels
+    except (ImportError, IndexError):
+        pass
+    folder = Path(GLib.get_user_cache_dir()) / "galley" / "icons"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, shapes in ICONS.items():
+            svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
+                   f'viewBox="0 0 16 16"><g fill="#2e3436">{shapes}</g></svg>\n')
+            path = folder / f"{name}.svg"
+            if not path.exists() or path.read_text() != svg:
+                path.write_text(svg)
+            ICON_FILES[name] = path
+    except OSError:
+        ICON_FILES.clear()   # no icons: the buttons fall back to their text labels
+
+
+def icon_button(kind, icon, label, tooltip):
+    """A header-bar button showing one of Galley's icons, or its label if the
+    icon couldn't be made."""
+    button = kind(tooltip_text=tooltip)
+    path = ICON_FILES.get(icon)
+    if path:
+        # A file icon named "-symbolic" is still recoloured to the theme's text colour.
+        gicon = Gio.FileIcon.new(Gio.File.new_for_path(str(path)))
+        content = Gtk.Image.new_from_gicon(gicon, Gtk.IconSize.BUTTON)
+    else:
+        content = Gtk.Label(label=label)
+    old = button.get_child()   # a menu button starts with an arrow in it
+    if old:
+        button.remove(old)
+    button.add(content)
+    content.show()
+    return button
+
+
 def bbt_call(method, *params):
     """Call Better BibTeX's JSON-RPC interface; raises on any error."""
     body = json.dumps({"jsonrpc": "2.0", "method": method, "params": list(params), "id": 1})
@@ -536,15 +602,20 @@ class Window(Gtk.Window):
         self.save_btn = Gtk.Button(label="Save", tooltip_text="Save (Ctrl+S)")
         self.save_btn.connect("clicked", lambda _b: self.save())
         self.header.pack_start(self.save_btn)
-        self.preview_btn = Gtk.ToggleButton(label="Preview", active=self.preview_on,
-                                            tooltip_text="Show or hide the preview (Ctrl+Shift+P)")
-        self.preview_btn.connect("toggled", lambda b: self.set_preview(b.get_active()))
-        self.header.pack_end(self.preview_btn)
-        self.panel_btn = Gtk.ToggleButton(label="Panel",
-                                          active=bool(settings.get("panel", settings.get("outline", False))),
-                                          tooltip_text="Show or hide the side panel (F9)")
+        # Right to left: the menu, the side panel, the preview, in the same
+        # order as the panes they control.
+        self.settings_btn = icon_button(Gtk.MenuButton, "galley-menu-symbolic", "☰", "Settings")
+        self.header.pack_end(self.settings_btn)
+        self.panel_btn = icon_button(Gtk.ToggleButton, "galley-sidebar-symbolic", "Panel",
+                                     "Show or hide the side panel: outline and citations (F9)")
+        self.panel_btn.set_active(bool(settings.get("panel", settings.get("outline", False))))
         self.panel_btn.connect("toggled", lambda b: self.show_panel(b.get_active()))
         self.header.pack_end(self.panel_btn)
+        self.preview_btn = icon_button(Gtk.ToggleButton, "galley-preview-symbolic", "Preview",
+                                       "Show or hide the preview (Ctrl+Shift+P)")
+        self.preview_btn.set_active(self.preview_on)
+        self.preview_btn.connect("toggled", lambda b: self.set_preview(b.get_active()))
+        self.header.pack_end(self.preview_btn)
 
         # Tabs of editors.
         self.notebook = Gtk.Notebook(scrollable=True, show_border=False)
@@ -568,12 +639,8 @@ class Window(Gtk.Window):
         self.panel.pack_start(switcher, False, False, 0)
         self.panel.pack_start(self.panel_stack, True, True, 0)
         # Drag the divider to resize the panel; its width is remembered.
-        editor_area = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL,
-                                position=settings.get("panel_width", 260))
-        editor_area.pack1(self.panel, resize=False, shrink=False)
-        editor_area.pack2(self.notebook, resize=True, shrink=False)
+        self.panel_width = settings.get("panel_width", 260)
         self.panel_width_id = 0
-        editor_area.connect("notify::position", self._on_panel_resized)
 
         # Find bar (Ctrl+F) above the tabs; it searches the current tab.
         self.search_entry = Gtk.SearchEntry(placeholder_text="Find", width_chars=28)
@@ -599,7 +666,7 @@ class Window(Gtk.Window):
         self.search_bar.connect("notify::search-mode-enabled", self._on_search_toggled)
         self.left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.left.pack_start(self.search_bar, False, False, 0)
-        self.left.pack_start(editor_area, True, True, 0)
+        self.left.pack_start(self.notebook, True, True, 0)
         self.stats_label = Gtk.Label(xalign=0, margin_start=10, margin_end=10,
                                      margin_top=3, margin_bottom=3)
         self.stats_label.get_style_context().add_class("dim-label")
@@ -620,7 +687,13 @@ class Window(Gtk.Window):
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=600)
         paned.pack1(self.left, resize=True, shrink=False)
         paned.pack2(self.view, resize=True, shrink=False)
-        self.add(paned)
+        # The side panel sits at the right, beside the preview. It keeps its
+        # width when the window resizes; drag its edge to change it.
+        self.outer = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.outer.pack1(paned, resize=True, shrink=False)
+        self.outer.pack2(self.panel, resize=False, shrink=False)
+        self.outer.connect("notify::position", self._on_panel_resized)
+        self.add(self.outer)
 
         # Editor text size, shared by all tabs.
         self.zoom_css = Gtk.CssProvider()
@@ -687,6 +760,7 @@ class Window(Gtk.Window):
         super().show_all()
         self.set_preview(self.preview_on)   # hide the preview if it was hidden last time
         self.panel.set_visible(self.panel_btn.get_active())
+        GLib.idle_add(self._place_panel)
         self.panel_stack.set_visible_child_name(load_settings().get("panel_page", "outline"))
         self.panel_stack.connect("notify::visible-child-name", self._on_panel_page)
         self._on_panel_page(self.panel_stack, None, save=False)
@@ -824,10 +898,13 @@ class Window(Gtk.Window):
         items += [self._item("Stylesheet…", self.choose_css, "<Control><Shift>y"),
                   None,
                   self._item("Keyboard Shortcuts", self.show_shortcuts, "<Control>question")]
-        settings_menu = self._submenu("Settings", items)
-        for top in (file_menu, settings_menu):
-            self.menubar.append(top)
+        self.menubar.append(file_menu)
         self.menubar.show_all()
+        settings_menu = Gtk.Menu()
+        for item in items:
+            settings_menu.append(item or Gtk.SeparatorMenuItem())
+        settings_menu.show_all()
+        self.settings_btn.set_popup(settings_menu)
 
     def _line_length_items(self):
         items, group = [], None
@@ -1552,16 +1629,28 @@ class Window(Gtk.Window):
     ATX = re.compile(r"(#{1,6})[ \t]+(.+?)[ \t#]*$")
     FENCE = re.compile(r"[ \t]*(```|~~~)")
 
-    def _on_panel_resized(self, paned, _pspec):
+    def _on_panel_resized(self, _paned, _pspec):
         # Save once the dragging stops, rather than on every pixel.
         if self.panel_width_id:
             GLib.source_remove(self.panel_width_id)
-        self.panel_width_id = GLib.timeout_add(500, self._save_panel_width, paned)
+        self.panel_width_id = GLib.timeout_add(500, self._save_panel_width)
 
-    def _save_panel_width(self, paned):
+    def _save_panel_width(self):
         self.panel_width_id = 0
-        if self.panel.get_visible():
-            self._save_setting("panel_width", paned.get_position())
+        width = self.panel.get_allocated_width()
+        if self.panel.get_visible() and width > 1:
+            self.panel_width = width
+            self._save_setting("panel_width", width)
+        return False
+
+    def _place_panel(self):
+        """Give the panel its remembered width, measured from the right."""
+        if not self.panel.get_visible():
+            return False
+        total = self.outer.get_allocated_width()
+        if total <= 1:
+            return True   # the window isn't laid out yet: try again shortly
+        self.outer.set_position(max(200, total - self.panel_width))
         return False
 
     def _on_panel_page(self, stack, _pspec, save=True):
@@ -1574,6 +1663,8 @@ class Window(Gtk.Window):
     def show_panel(self, on):
         if not self.focus_mode:
             self.panel.set_visible(on)
+            if on:
+                GLib.idle_add(self._place_panel)
         self._save_setting("panel", on)
         if on:
             self.update_outline()
@@ -1626,10 +1717,37 @@ class Window(Gtk.Window):
         index, line = row.heading
         it = self.buffer.get_iter_at_line(line)
         self.buffer.place_cursor(it)
-        self.editor.scroll_to_mark(self.buffer.get_insert(), 0.0, True, 0.0, 0.1)
+        self.scroll_editor_to(self.editor, it, 0.1)
         self.editor.grab_focus()
         self.run_js("var h = document.querySelectorAll('h1:not(.title),h2,h3,h4,h5,h6')[%d];"
                     "if (h) h.scrollIntoView({block: 'start'});" % index)
+
+    def scroll_editor_to(self, editor, it, fraction, again=True):
+        """Scroll so the line at `it` sits `fraction` of the way down the
+        editor, moving only up or down. (GTK's own scroll_to_mark with
+        alignment also scrolls sideways, which pushed a centred column of
+        text, or a wide table, off to the left.)"""
+        mark = editor.get_buffer().create_mark(None, it, True)
+
+        def scroll():
+            if mark.get_deleted():
+                return False
+            where = editor.get_iter_location(editor.get_buffer().get_iter_at_mark(mark))
+            vadj = editor.get_vadjustment()
+            target = where.y - fraction * vadj.get_page_size()
+            vadj.set_value(max(vadj.get_lower(),
+                               min(target, vadj.get_upper() - vadj.get_page_size())))
+            hadj = editor.get_hadjustment()   # back to the start of the line, if
+            hadj.set_value(hadj.get_lower())   # you'd scrolled across a wide table
+            return False
+
+        scroll()
+        if again:
+            # Long documents are laid out gradually, so line positions can
+            # still shift: settle the scroll once more when that's done.
+            GLib.timeout_add(150, lambda: scroll() or editor.get_buffer().delete_mark(mark) or False)
+        else:
+            editor.get_buffer().delete_mark(mark)
 
     def run_js(self, script):
         if hasattr(self.view, "evaluate_javascript"):   # newer WebKitGTK
@@ -1689,7 +1807,8 @@ class Window(Gtk.Window):
 
     def _centre_cursor(self):
         if self.focus_mode and self.doc:
-            self.editor.scroll_to_mark(self.buffer.get_insert(), 0.0, True, 0.0, 0.45)
+            self.scroll_editor_to(self.editor, self.buffer.get_iter_at_mark(self.buffer.get_insert()),
+                                  0.45, again=False)
         return False
 
     def _dim_colour(self):
@@ -2155,8 +2274,8 @@ class Window(Gtk.Window):
         for doc, offset in restored:
             it = doc.buffer.get_iter_at_offset(min(offset, doc.buffer.get_char_count()))
             doc.buffer.place_cursor(it)
-            GLib.idle_add(lambda d=doc: d.editor.scroll_to_mark(
-                d.buffer.get_insert(), 0.0, True, 0.0, 0.3) and False)
+            GLib.idle_add(lambda d=doc: self.scroll_editor_to(
+                d.editor, d.buffer.get_iter_at_mark(d.buffer.get_insert()), 0.3) and False)
         current = session.get("current", 0)
         if restored and current < len(restored):
             self.show_doc(restored[current][0])
@@ -2336,7 +2455,12 @@ class Window(Gtk.Window):
         self.cite_pop_list.connect("row-activated", lambda _b, row: self._apply_suggestion(row))
         self.cite_pop = Gtk.Popover(relative_to=self.cite_entry, modal=False,
                                     position=Gtk.PositionType.BOTTOM)
-        self.cite_pop.add(self.cite_pop_list)
+        self.cite_pop_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                  propagate_natural_height=True,
+                                                  propagate_natural_width=True,
+                                                  max_content_height=360)
+        self.cite_pop_scroll.add(self.cite_pop_list)
+        self.cite_pop.add(self.cite_pop_scroll)
 
         self.cite_search = {"seq": 0, "timer": 0, "tag_seq": 0}
         self.collections = None   # loaded from Zotero when first needed
@@ -2391,14 +2515,14 @@ class Window(Gtk.Window):
         elif not token.startswith("#"):
             rows = [("op", name, name, f"{name}  <small>{desc}</small>")
                     for name, desc in CITE_OPERATORS if name.startswith(token.lower())]
-        self._show_suggestions(rows[:20])
+        self._show_suggestions(rows)   # every match; the list scrolls
 
     def _suggest_tags(self, prefix):
         self.cite_search["tag_seq"] += 1
         seq = self.cite_search["tag_seq"]
 
         def work():
-            params = dict(limit=20, format="json")
+            params = dict(limit=100, format="json")
             if prefix:
                 params["q"] = prefix
             return [t.get("tag") for t in json.loads(zotero_get("tags", **params)) if t.get("tag")]
@@ -2421,7 +2545,7 @@ class Window(Gtk.Window):
             row.add(label)
             row.suggestion = (kind, op, value)
             self.cite_pop_list.add(row)
-        self.cite_pop_list.show_all()
+        self.cite_pop_scroll.show_all()   # the scroller as well as the rows
         self.cite_pop_list.unselect_all()
         self.cite_pop.popup()
 
@@ -2455,6 +2579,12 @@ class Window(Gtk.Window):
             i = rows.index(current) if current in rows else -1
             i = max(0, min(len(rows) - 1, i + (1 if key == Gdk.KEY_Down else -1)))
             self.cite_pop_list.select_row(rows[i])
+            adj = self.cite_pop_scroll.get_vadjustment()
+            box = rows[i].get_allocation()
+            if box.y < adj.get_value():
+                adj.set_value(box.y)
+            elif box.y + box.height > adj.get_value() + adj.get_page_size():
+                adj.set_value(box.y + box.height - adj.get_page_size())
             return True
         if popup and key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Tab) \
                 and self.cite_pop_list.get_selected_row():
@@ -2700,6 +2830,7 @@ def main():
     # Lets the desktop match the window to galley.desktop (dock icon, etc.).
     GLib.set_prgname(APP_ID)
     GLib.set_application_name("Galley")
+    install_icons()
     Gtk.Window.set_default_icon_name(APP_ID)
     if GtkSource:
         # Also look for editor themes in the usual folder in your home, which
