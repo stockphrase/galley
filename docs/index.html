@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Galley — Markdown with a live, typeset preview</title>
-<meta name="description" content="Galley is a small Markdown editor for Linux. Write on the left, read it typeset on the right, and export a PDF with working links and page numbers.">
+<meta name="description" content="Galley is a small Markdown editor for Linux. Write on the left, read it typeset on the right, link your writing to your Zotero library, and export a PDF with working links and page numbers.">
 <link rel="icon" href="galley.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -123,6 +123,8 @@ code { background: var(--code-bg); padding: 0.1em 0.3em; border-radius: 3px; }
 .typeset li::marker { color: var(--gray); }
 .typeset blockquote { margin-left: 1.4em; color: var(--ink-soft); font-style: italic; }
 .demo-note { font-size: 1rem; color: var(--gray); margin: 0 0 3rem; }
+.shot { margin: 0 0 3rem; }
+.shot img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--rule); }
 
 /* ---------- Sections ---------- */
 section { padding: 2.5rem 0; border-top: 1px solid var(--rule); }
@@ -170,6 +172,7 @@ footer p { margin: 0 0 0.4rem; }
 <header class="masthead">
   <a class="brand" href="./"><img src="galley.svg" alt="">Galley</a>
   <nav>
+    <a href="#zotero">Zotero</a>
     <a href="#install">Install</a>
     <a href="#shortcuts">Shortcuts</a>
     <a href="https://github.com/stockphrase/galley">Source on GitHub</a>
@@ -207,34 +210,46 @@ Every assignment is revised at least once, because good documents are made in th
 </div>
 <p class="demo-note">Try editing the Markdown. In Galley the preview follows your typing the same way, and jumps to wherever you’re working.</p>
 
+<figure class="shot">
+  <img src="screenshot.png" alt="Galley with a document open: the outline on the left, Markdown in the middle and the typeset preview on the right" onerror="this.closest('figure').remove()">
+</figure>
+
 <section>
   <h2>What it does</h2>
   <div class="features">
     <div>
-      <h3>Live, styled preview</h3>
-      <p>The preview updates as you type, uses any CSS stylesheet you choose, and scrolls to the part you’re editing.</p>
+      <h3>A preview you can hide</h3>
+      <p>The preview updates as you type, in any CSS stylesheet you choose, and scrolls to the part you’re editing. One click hides it when you just want to write.</p>
+    </div>
+    <div>
+      <h3>Linked to your sources</h3>
+      <p>Select some words, find the source in your Zotero library, and link them to it. Galley builds the bibliography from those links, in Chicago, MLA or APA.</p>
     </div>
     <div>
       <h3>PDFs that work</h3>
-      <p>Export a PDF in the same style, with clickable links and footnotes, page numbers and proper page breaks.</p>
+      <p>Export a PDF in the same style, with clickable links and footnotes, page numbers and proper page breaks, or a standalone web page.</p>
     </div>
     <div>
       <h3>Markdown at your fingertips</h3>
-      <p>Shortcuts for bold, italics, links, headings, lists and quotes, plus find with highlighted matches.</p>
+      <p>Shortcuts and a right-click menu for formatting, lists that continue themselves, and tables you can insert and tidy into neat columns.</p>
     </div>
     <div>
-      <h3>Comfortable to write in</h3>
-      <p>Spell checking, Markdown highlighting, undo, and editor themes in light and dark.</p>
+      <h3>Room to think</h3>
+      <p>Tabs, an outline of your headings, a comfortable line length, a word count, and a focus mode that dims everything but the paragraph you’re writing.</p>
     </div>
     <div>
-      <h3>Remembers your setup</h3>
-      <p>Your stylesheet and editor theme are kept between sessions, and recent files are a click away.</p>
-    </div>
-    <div>
-      <h3>Light on your system</h3>
-      <p>One Python file built on GTK and WebKit, which most Linux desktops already have.</p>
+      <h3>Careful with your work</h3>
+      <p>Galley reopens your tabs where you left them, can autosave, notices when another program changes a file, and never leaves a file half-written.</p>
     </div>
   </div>
+</section>
+
+<section id="zotero">
+  <h2>Writing with Zotero</h2>
+  <p class="measure">With Zotero open and the <a href="https://retorque.re/zotero-better-bibtex/">Better BibTeX</a> plugin installed, select some text and press <kbd>Ctrl+Shift+K</kbd>. The side panel searches your library for what you selected; choose an item and your words become a link to it, by citation key:</p>
+<pre><code>As [Strunk and White](zotero://select/items/@strunk1999) argue, …</code></pre>
+  <p class="measure">Plain words search titles and authors. Click into the search box for options that narrow it, such as <code>tag:</code>, <code>collection:</code>, <code>author:</code>, <code>type:book</code>, or <code>anywhere:</code> for notes and the text of your PDFs. When you’re ready, <strong>Update Bibliography</strong> gathers every linked source and inserts a formatted bibliography as ordinary Markdown, which you can refresh at any time.</p>
+  <p class="measure">To set it up, tick “Allow other applications on this computer to communicate with Zotero” in Zotero’s Settings → Advanced. Galley only reads your library; it never changes it.</p>
 </section>
 
 <section id="install">
@@ -280,7 +295,7 @@ update-desktop-database ~/.local/share/applications</code></pre>
   </ol>
 
   <h3>Stylesheets and editor themes</h3>
-  <p class="measure">Save preview stylesheets anywhere you like, such as <code>~/.local/share/galley/</code>, and choose one with the Stylesheet button. Editor themes go in <code>~/.local/share/gtksourceview-4/styles/</code> and appear in the theme list the next time Galley starts.</p>
+  <p class="measure">Save preview stylesheets anywhere you like, such as <code>~/.local/share/galley/</code>, and choose one under Settings → Stylesheet. Editor themes go in <code>~/.local/share/gtksourceview-4/styles/</code> and appear under Settings → Editor Theme the next time Galley starts.</p>
 </section>
 
 <section id="shortcuts">
@@ -288,14 +303,20 @@ update-desktop-database ~/.local/share/applications</code></pre>
   <table>
     <thead><tr><th>Action</th><th>Shortcut</th></tr></thead>
     <tbody>
+      <tr><td>New tab, open, save</td><td><kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd>, <kbd>Ctrl+S</kbd></td></tr>
+      <tr><td>Recent files, close tab, next tab</td><td><kbd>Ctrl+R</kbd>, <kbd>Ctrl+W</kbd>, <kbd>Ctrl+Tab</kbd></td></tr>
+      <tr><td>Show or hide the preview, the side panel</td><td><kbd>Ctrl+Shift+P</kbd>, <kbd>F9</kbd></td></tr>
+      <tr><td>Focus mode</td><td><kbd>F11</kbd> (<kbd>Esc</kbd> to leave)</td></tr>
       <tr><td>Bold, italic, inline code</td><td><kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+`</kbd></td></tr>
       <tr><td>Insert a link</td><td><kbd>Ctrl+K</kbd></td></tr>
       <tr><td>Heading level 1 to 6, or normal text</td><td><kbd>Ctrl+1</kbd> to <kbd>Ctrl+6</kbd>, <kbd>Ctrl+0</kbd></td></tr>
       <tr><td>Bulleted list, numbered list, quote</td><td><kbd>Ctrl+Shift+L</kbd>, <kbd>Ctrl+Shift+O</kbd>, <kbd>Ctrl+Shift+Q</kbd></td></tr>
+      <tr><td>Insert table, tidy table</td><td><kbd>Ctrl+Alt+T</kbd>, <kbd>Ctrl+Shift+T</kbd></td></tr>
+      <tr><td>Link the selection to a Zotero item</td><td><kbd>Ctrl+Shift+K</kbd></td></tr>
       <tr><td>Find, next, previous</td><td><kbd>Ctrl+F</kbd>, <kbd>F3</kbd>, <kbd>Shift+F3</kbd></td></tr>
-      <tr><td>Open, recent files, save</td><td><kbd>Ctrl+O</kbd>, <kbd>Ctrl+R</kbd>, <kbd>Ctrl+S</kbd></td></tr>
-      <tr><td>Export PDF</td><td><kbd>Ctrl+E</kbd></td></tr>
-      <tr><td>Choose stylesheet</td><td><kbd>Ctrl+Shift+Y</kbd></td></tr>
+      <tr><td>Export PDF, copy as formatted text</td><td><kbd>Ctrl+E</kbd>, <kbd>Ctrl+Shift+C</kbd></td></tr>
+      <tr><td>Larger and smaller text</td><td><kbd>Ctrl++</kbd>, <kbd>Ctrl+−</kbd></td></tr>
+      <tr><td>Every shortcut, inside Galley</td><td><kbd>F1</kbd></td></tr>
     </tbody>
   </table>
 </section>
@@ -303,7 +324,7 @@ update-desktop-database ~/.local/share/applications</code></pre>
 
 <footer>
   <p>Galley is free software. Source, issues and releases are on <a href="https://github.com/stockphrase/galley">GitHub</a>.</p>
-  <p>The Flexoki stylesheets and themes use colours from <a href="https://stephango.com/flexoki">Flexoki</a> by Steph Ango.</p>
+  <p>The Flexoki stylesheets and themes use colors from <a href="https://stephango.com/flexoki">Flexoki</a> by Steph Ango.</p>
 </footer>
 
 </div>
