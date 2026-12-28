@@ -438,6 +438,15 @@ ICONS = {
     "galley-menu-symbolic":
         '<rect x="2" y="3" width="12" height="2" rx="1"/><rect x="2" y="7" width="12" height="2" rx="1"/>'
         '<rect x="2" y="11" width="12" height="2" rx="1"/>',
+    # A folder, for the Files view.
+    "galley-folder-symbolic":
+        '<path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.5H13A1.5 1.5 0 0 1 14.5 5v7.5A1.5 1.5 0 0 1 13 14H3'
+        'a1.5 1.5 0 0 1-1.5-1.5z"/>',
+    # A page with two lines of text, for the Files view.
+    "galley-document-symbolic":
+        '<path fill-rule="evenodd" d="M4 1.5h5.5L13 5v8.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z'
+        'M4.5 3v10h7V6H8.5V3z"/><rect x="5.5" y="8" width="5" height="1.2" rx=".6"/>'
+        '<rect x="5.5" y="10.4" width="4" height="1.2" rx=".6"/>',
 }
 
 
@@ -582,6 +591,34 @@ def footnote_definition_line(lines):
         if line.strip() == BIB_START:
             return n
     return len(lines)
+
+
+# The Files view lists folders and the kinds of file Galley edits.
+PROJECT_EXTENSIONS = (".md", ".markdown", ".txt")
+
+
+def list_folder(folder):
+    """What the Files view shows inside `folder`: its subfolders, then its
+    Markdown and text files, each group sorted by name, as (name, path, is a
+    folder). Hidden items (names starting with ".") are left out."""
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return []   # unreadable, or gone: show it as empty
+    folders, files = [], []
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        try:
+            if entry.is_dir():
+                folders.append(entry)
+            elif entry.name.lower().endswith(PROJECT_EXTENSIONS):
+                files.append(entry)
+        except OSError:
+            continue   # a broken link, say
+    by_name = lambda e: e.name.lower()
+    return ([(e.name, e.path, True) for e in sorted(folders, key=by_name)] +
+            [(e.name, e.path, False) for e in sorted(files, key=by_name)])
 
 
 def markdown_text(source):
@@ -773,6 +810,7 @@ class Window(Gtk.Window):
         self.panel_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.panel_stack.add_titled(outline_scroll, "outline", "Outline")
         self.panel_stack.add_titled(self._citations_page(), "citations", "Citations")
+        self.panel_stack.add_titled(self._files_page(settings), "files", "Files")
         switcher = Gtk.StackSwitcher(stack=self.panel_stack, halign=Gtk.Align.CENTER,
                                      margin_top=4, margin_bottom=4)
         switcher.get_style_context().add_class("galley-switcher")
@@ -892,6 +930,7 @@ class Window(Gtk.Window):
                         ("<Control><Shift>ISO_Left_Tab", lambda: self.cycle_tab(-1)),
                         ("<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_btn.get_active())),
                         ("F9", lambda: self.panel_btn.set_active(not self.panel_btn.get_active())),
+                        ("F8", lambda: self.show_panel_page("files")),
                         ("<Control>question", self.show_shortcuts), ("F1", self.show_shortcuts),
                         ("F11", lambda: self.focus_item.set_active(not self.focus_item.get_active())),
                         ("<Control>plus", lambda: self.set_zoom(+1)),
@@ -1007,6 +1046,7 @@ class Window(Gtk.Window):
         the find highlighting to it, and update the title and preview for it."""
         if self.doc:
             self.editor_stack.set_visible_child(self.doc.page)
+            self.reveal_in_files()
         on = self.search_bar.get_search_mode()
         for d in self.docs.values():
             if d.search_ctx:
@@ -1064,6 +1104,7 @@ class Window(Gtk.Window):
         file_menu = self._submenu("File", [
             self._item("New Tab", self.new_file, "<Control>n"),
             self._item("Open…", self.open_file, "<Control>o"),
+            self._item("Open Folder…", self.choose_project_folder),
             recent,
             None,
             self._item("Save", self.save, "<Control>s"),
@@ -1138,7 +1179,8 @@ class Window(Gtk.Window):
                 ("Previous tab", "<Control><Shift>ISO_Left_Tab"), ("Quit", "<Control>q"),
                 ("View", None),
                 ("Show or hide the preview", "<Control><Shift>p"),
-                ("Show or hide the side panel", "F9"), ("Focus mode", "F11"),
+                ("Show or hide the side panel", "F9"), ("Show your project's files", "F8"),
+                ("Focus mode", "F11"),
                 ("Larger text", "<Control>plus"), ("Smaller text", "<Control>minus"),
                 ("Find", "<Control>f"), ("Find and replace", "<Control>h"),
                 ("Next match", "F3"), ("Previous match", "<Shift>F3"),
@@ -1306,6 +1348,7 @@ class Window(Gtk.Window):
         self._update_title()
         self.render()
         self.remember_recent()
+        self.reveal_in_files()
 
     def save(self):
         """Ctrl+S: save the current tab (asking for a name if it has none).
@@ -1346,6 +1389,7 @@ class Window(Gtk.Window):
             self.md_path = old_path
             return False
         self.watch(self.doc)
+        self.reveal_in_files()
         self._update_title()
         self.render()   # relative image paths now resolve from the new folder
         return True
@@ -1985,6 +2029,204 @@ class Window(Gtk.Window):
         settings = load_settings()
         settings[key] = value
         save_settings(settings)
+
+    # --- Files: the project folder in the side panel --------------------
+    # The tree is a Gtk.TreeStore (the data: one row per file or folder) shown
+    # by a Gtk.TreeView. Folders are read only when you open them, so even a
+    # big project appears at once. Until then, each folder holds one empty
+    # "placeholder" row, which gives it the arrow you click to open it.
+    def _files_page(self, settings):
+        """Build the Files view: the folder's name, the tree, and a button."""
+        self.files_store = Gtk.TreeStore(str, str, bool)   # name, path, is a folder
+        self.files_tree = Gtk.TreeView(model=self.files_store, headers_visible=False,
+                                       activate_on_single_click=True)
+        self.files_tree.get_style_context().add_class("galley-outline")
+        column = Gtk.TreeViewColumn()
+        icon = Gtk.CellRendererPixbuf(xpad=2)
+        name = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
+        column.pack_start(icon, False)
+        column.pack_start(name, True)
+        column.add_attribute(name, "text", 0)
+        column.set_cell_data_func(icon, self._file_icon)
+        self.files_tree.append_column(column)
+        self.files_tree.set_search_column(0)   # type to jump to a name
+        self.files_tree.connect("row-activated", self._on_file_row)
+        self.files_tree.connect("test-expand-row", self._on_folder_opening)
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller.add(self.files_tree)
+        self.files_title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE,
+                                     margin_start=8, margin_end=8, margin_top=2, margin_bottom=4)
+        self.files_hint = Gtk.Label(wrap=True, margin=12,
+                                    label="Choose a folder to see its Markdown files here.")
+        self.files_hint.get_style_context().add_class("dim-label")
+        folder_btn = Gtk.Button(label="Open Folder…", margin=6,
+                                tooltip_text="Choose the folder to show here")
+        folder_btn.connect("clicked", lambda _b: self.choose_project_folder())
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.pack_start(self.files_title, False, False, 0)
+        page.pack_start(self.files_hint, False, False, 0)
+        page.pack_start(scroller, True, True, 0)
+        page.pack_start(folder_btn, False, False, 0)
+        self.files_scroller = scroller
+        self.file_monitors = {}    # folder -> watcher, for folders shown in the tree
+        self.folder_rows = {}      # folder -> the tree row holding its contents
+        self.folder_refresh = {}   # folder -> a pending refresh, if any
+        self.file_icons = {}
+        folder = settings.get("project_folder")
+        self.project_folder = folder if folder and Path(folder).is_dir() else None
+        self._load_project()
+        return page
+
+    def show_panel_page(self, name):
+        """Open the side panel at one of its views: outline, citations or files."""
+        self.panel_btn.set_active(True)
+        self.panel_stack.set_visible_child_name(name)
+
+    def choose_project_folder(self):
+        """File → Open Folder…: choose the folder the Files view shows."""
+        dlg = Gtk.FileChooserNative.new("Open Folder", self, Gtk.FileChooserAction.SELECT_FOLDER,
+                                        None, None)
+        if self.project_folder:
+            dlg.set_current_folder(self.project_folder)
+        folder = dlg.get_filename() if dlg.run() == Gtk.ResponseType.ACCEPT else None
+        dlg.destroy()
+        if folder:
+            self.project_folder = folder
+            self._save_setting("project_folder", folder)
+            self._load_project()
+            self.show_panel_page("files")
+
+    def _load_project(self):
+        """Show the project folder from scratch."""
+        for monitor in self.file_monitors.values():
+            monitor.cancel()
+        self.file_monitors.clear()
+        self.folder_rows.clear()
+        self.files_store.clear()
+        has_folder = bool(self.project_folder)
+        self.files_hint.set_visible(not has_folder)
+        self.files_scroller.set_visible(has_folder)
+        self.files_title.set_visible(has_folder)
+        self.files_hint.set_no_show_all(has_folder)        # so show_all leaves
+        self.files_scroller.set_no_show_all(not has_folder)  # these as they are
+        self.files_title.set_no_show_all(not has_folder)
+        if not has_folder:
+            return
+        self.files_title.set_markup(f"<b>{GLib.markup_escape_text(Path(self.project_folder).name)}</b>")
+        self.files_title.set_tooltip_text(self.project_folder)
+        self._fill_folder(None, self.project_folder)
+        self.reveal_in_files()
+
+    def _fill_folder(self, row, folder):
+        """Put `folder`'s contents into the tree under `row` (None: the top),
+        and start watching it for changes."""
+        child = self.files_store.iter_children(row)
+        while child:   # remove what was there, placeholder included
+            self.files_store.remove(child)
+            child = self.files_store.iter_children(row)
+        for name, path, is_folder in list_folder(folder):
+            item = self.files_store.append(row, [name, path, is_folder])
+            if is_folder:
+                self.files_store.append(item, ["", "", False])   # the placeholder
+        if row is not None:
+            self.folder_rows[folder] = Gtk.TreeRowReference.new(
+                self.files_store, self.files_store.get_path(row))
+        if folder not in self.file_monitors:
+            monitor = Gio.File.new_for_path(folder).monitor_directory(
+                Gio.FileMonitorFlags.WATCH_MOVES, None)
+            monitor.connect("changed", lambda *_a, f=folder: self._schedule_folder_refresh(f))
+            self.file_monitors[folder] = monitor
+
+    def _on_folder_opening(self, _tree, row, _path):
+        """Called by GTK just before a folder opens in the tree: if its contents
+        haven't been read yet (only the placeholder is there), read them now."""
+        first = self.files_store.iter_children(row)
+        if first and self.files_store[first][1] == "":
+            self._fill_folder(row, self.files_store[row][1])
+        return False   # False lets the folder open
+
+    def _schedule_folder_refresh(self, folder):
+        """Something changed in `folder`: refresh it shortly, once the
+        change (often several events in a row) has settled."""
+        if self.folder_refresh.get(folder):
+            GLib.source_remove(self.folder_refresh[folder])
+        self.folder_refresh[folder] = GLib.timeout_add(300, self._refresh_folder, folder)
+
+    def _refresh_folder(self, folder):
+        """Re-read one folder, keeping the subfolders that were open, open."""
+        self.folder_refresh[folder] = 0
+        if folder == self.project_folder:
+            row = None
+        else:
+            ref = self.folder_rows.get(folder)
+            if not ref or not ref.valid():
+                return False   # that folder is no longer in the tree
+            row = self.files_store.get_iter(ref.get_path())
+        was_open = set()
+        self.files_tree.map_expanded_rows(
+            lambda _tree, path, *_rest: was_open.add(self.files_store[path][1]))
+
+        def reopen(parent):
+            """Open again each folder that was open, then look inside it."""
+            child = self.files_store.iter_children(parent)
+            while child:
+                if self.files_store[child][1] in was_open:
+                    self.files_tree.expand_row(self.files_store.get_path(child), False)
+                    reopen(child)
+                child = self.files_store.iter_next(child)
+        self._fill_folder(row, folder)
+        reopen(row)
+        self.reveal_in_files()
+        return False
+
+    def _file_icon(self, _column, cell, model, row, _data):
+        """Called by GTK as it draws each row: a folder or a page icon."""
+        name = "galley-folder-symbolic" if model[row][2] else "galley-document-symbolic"
+        if name not in self.file_icons:
+            path = ICON_FILES.get(name)
+            self.file_icons[name] = Gio.FileIcon.new(Gio.File.new_for_path(str(path))) if path else None
+        cell.set_property("gicon", self.file_icons[name])
+
+    def _on_file_row(self, tree, path, _column):
+        """You clicked a row: open the file, or open or close the folder."""
+        _name, file_path, is_folder = self.files_store[path]
+        if is_folder:
+            if tree.row_expanded(path):
+                tree.collapse_row(path)
+            else:
+                tree.expand_row(path, False)
+        elif file_path:
+            self.open_path(file_path)
+
+    def reveal_in_files(self):
+        """Highlight the current tab's file in the tree, opening the folders
+        above it, if it's inside the project folder."""
+        selection = self.files_tree.get_selection()
+        if not (self.project_folder and self.doc and self.md_path):
+            selection.unselect_all()
+            return
+        try:
+            parts = Path(self.md_path).relative_to(Path(self.project_folder).resolve()).parts
+        except ValueError:
+            try:   # the folder itself may be written differently (a link, say)
+                parts = Path(self.md_path).relative_to(self.project_folder).parts
+            except ValueError:
+                selection.unselect_all()
+                return   # the file is outside the project
+        row = None
+        for depth, part in enumerate(parts):
+            child = self.files_store.iter_children(row)
+            while child and self.files_store[child][0] != part:
+                child = self.files_store.iter_next(child)
+            if not child:
+                selection.unselect_all()
+                return   # not shown (a hidden folder, say)
+            if depth < len(parts) - 1:
+                self.files_tree.expand_row(self.files_store.get_path(child), False)
+            row = child
+        path = self.files_store.get_path(row)
+        selection.select_path(path)
+        self.files_tree.scroll_to_cell(path, None, False, 0, 0)
 
     # --- Side panel and outline ----------------------------------------
     # Headings: "# Title" style (ATX) lines, and the start of ``` code blocks,

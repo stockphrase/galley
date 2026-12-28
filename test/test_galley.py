@@ -2,7 +2,7 @@
 
 These check the parts of Galley that work on text alone, without opening a
 window: front matter, Markdown conversion, word counts, tables, lists,
-headings, footnotes, Zotero searches and bibliography entries. Run them after
+headings, footnotes, folder listings, Zotero searches and bibliography entries. Run them after
 changing Galley, to catch anything a change has broken by accident.
 
 Run from the top of the repository:
@@ -148,6 +148,24 @@ class Footnotes(unittest.TestCase):
 
     def test_new_note_otherwise_goes_at_the_end(self):
         self.assertEqual(galley.footnote_definition_line(["Text.", ""]), 2)
+
+
+class Files(unittest.TestCase):
+    def test_folder_listing(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("b.md", "A.markdown", "notes.txt", "photo.jpg", ".hidden.md"):
+                open(os.path.join(folder, name), "w").close()
+            for name in ("Week 2", "archive", ".git"):
+                os.mkdir(os.path.join(folder, name))
+            shown = [(name, is_folder) for name, _path, is_folder in galley.list_folder(folder)]
+            # Folders first, then files, each sorted by name; hidden items
+            # and other kinds of file left out.
+            self.assertEqual(shown, [("archive", True), ("Week 2", True),
+                                     ("A.markdown", False), ("b.md", False), ("notes.txt", False)])
+
+    def test_missing_folder_is_empty(self):
+        self.assertEqual(galley.list_folder("/no/such/folder"), [])
 
 
 class Zotero(unittest.TestCase):

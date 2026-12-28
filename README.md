@@ -36,6 +36,7 @@ Galley puts your Markdown on the left and a styled preview on the right. The pre
 **Organizing**
 
 - **Outline** of the document's headings in the side panel. Click one to jump there in the editor and preview.
+- **Files**: open a project folder and browse its Markdown files in the side panel. It updates by itself as files are added or renamed, and highlights the file you're working on.
 - **YAML front matter** is recognized and left out of the preview and PDF entirely.
 - **Smart punctuation** in the preview and PDF: curly quotes, en and em dashes, and ellipses. Your source stays as you typed it.
 
@@ -137,8 +138,8 @@ If Galley is already open, files you open from a terminal or the Files app join 
 
 The header bar keeps to the essentials, leaving room to drag the window:
 
-- **File** and **Save** on the left. File has new tab, open, open recent, save, export PDF or HTML, copy as formatted text, close tab and quit. Save is grayed out when there's nothing to save.
-- Three icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline and Citations), and the **three bars** open Settings: focus mode, autosave, text size, editor font, line length, bibliography style, editor theme, stylesheet, and a list of keyboard shortcuts.
+- **File** and **Save** on the left. File has new tab, open, open folder, open recent, save, export PDF or HTML, copy as formatted text, close tab and quit. Save is grayed out when there's nothing to save.
+- Three icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline, Citations and Files), and the **three bars** open Settings: focus mode, autosave, text size, editor font, line length, bibliography style, editor theme, stylesheet, and a list of keyboard shortcuts.
 
 The tabs run across the top of the window, above the editor and preview, and a status bar along the bottom shows the word count and the preview's stylesheet. Drag the side panel's edge to resize it.
 
@@ -155,6 +156,7 @@ Settings → Keyboard Shortcuts (or F1) lists them all inside Galley.
 | Close tab, next tab, previous tab | Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab |
 | Show or hide the preview | Ctrl+Shift+P |
 | Show or hide the side panel | F9 |
+| Show your project's files | F8 |
 | Focus mode (Esc to leave) | F11 |
 | Larger and smaller text | Ctrl+plus, Ctrl+minus |
 | Find, next match, previous match | Ctrl+F, F3, Shift+F3 |
