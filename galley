@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Galley: a small Markdown editor with a live, typeset preview.
 
-Usage:  galley [FILE.md ...] [STYLE.css]
+Usage:  galley [--new-window] [FILE.md ...] [STYLE.css]
 
 Needs:  Python 3, GTK 3, WebKitGTK and Python-Markdown.
 Optional: GtkSourceView 4 (highlighting, themes, undo), gspell (spell
@@ -549,6 +549,41 @@ def csl_to_markdown(entry):
     return re.sub(r"^(\d+)\.", r"\1\\.", s)
 
 
+# Footnotes: a reference [^3] in the text, and its definition "[^3]: The note."
+# on a line of its own, usually at the end.
+FOOTNOTE_REF = re.compile(r"\[\^([^\]\s]+)\](?!:)")
+FOOTNOTE_DEF = re.compile(r"^\[\^([^\]\s]+)\]:", re.MULTILINE)
+
+
+def next_footnote_label(text):
+    """The next footnote number to use: one more than the highest number
+    already used, so [^1] and [^2] lead to "3". Labels that aren't numbers,
+    such as [^quintilian], are left alone."""
+    numbers = [int(label) for label in FOOTNOTE_REF.findall(text) + FOOTNOTE_DEF.findall(text)
+               if label.isdigit()]
+    return str(max(numbers, default=0) + 1)
+
+
+def footnote_definition_line(lines):
+    """Where a new footnote's definition should go, as a line number: just
+    after the last existing definition (and any indented lines continuing it),
+    or else at the end of the document, but before a bibliography made by
+    Galley."""
+    last = None
+    for n, line in enumerate(lines):
+        if FOOTNOTE_DEF.match(line):
+            last = n
+    if last is not None:
+        n = last + 1
+        while n < len(lines) and lines[n].startswith(("    ", "\t")):
+            n += 1   # a definition can continue on indented lines
+        return n
+    for n, line in enumerate(lines):
+        if line.strip() == BIB_START:
+            return n
+    return len(lines)
+
+
 def markdown_text(source):
     """Rough visible text of a piece of Markdown, for counting a selection."""
     source = re.sub(r"\]\([^)]*\)", " ", source)            # link and image URLs
@@ -766,8 +801,22 @@ class Window(Gtk.Window):
             b.connect("clicked", lambda _b, bk=back: self.find(backward=bk))
             search_box.pack_start(b, False, False, 0)
         search_box.pack_start(self.search_count, False, False, 6)
+        # Replace (Ctrl+H): a second row, shown only when you ask for it.
+        self.replace_entry = Gtk.Entry(placeholder_text="Replace with", width_chars=28)
+        self.replace_entry.connect("activate", lambda _e: self.replace_one())
+        replace_btn = Gtk.Button(label="Replace", tooltip_text="Replace this match and find the next")
+        replace_btn.connect("clicked", lambda _b: self.replace_one())
+        replace_all_btn = Gtk.Button(label="Replace All", tooltip_text="Replace every match in this tab")
+        replace_all_btn.connect("clicked", lambda _b: self.replace_all())
+        self.replace_row = Gtk.Box(spacing=6)
+        for widget in (self.replace_entry, replace_btn, replace_all_btn):
+            self.replace_row.pack_start(widget, False, False, 0)
+        self.replace_row.set_no_show_all(True)   # hidden until Ctrl+H
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        rows.pack_start(search_box, False, False, 0)
+        rows.pack_start(self.replace_row, False, False, 0)
         self.search_bar = Gtk.SearchBar(show_close_button=True)
-        self.search_bar.add(search_box)
+        self.search_bar.add(rows)
         self.search_bar.connect_entry(self.search_entry)
         self.search_bar.connect("notify::search-mode-enabled", self._on_search_toggled)
         self.left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -836,6 +885,7 @@ class Window(Gtk.Window):
                         ("<Control><Shift>c", self.copy_formatted),
                         ("<Control><Shift>y", self.choose_css), ("<Control>q", self.close),
                         ("<Control>f", self.open_search), ("F3", self.find),
+                        ("<Control>h", self.open_replace),
                         ("<Control>r", lambda: self.show_recent(self.menubar)),
                         ("<Shift>F3", lambda: self.find(backward=True)),
                         ("<Control>Tab", lambda: self.cycle_tab(1)),
@@ -1090,7 +1140,8 @@ class Window(Gtk.Window):
                 ("Show or hide the preview", "<Control><Shift>p"),
                 ("Show or hide the side panel", "F9"), ("Focus mode", "F11"),
                 ("Larger text", "<Control>plus"), ("Smaller text", "<Control>minus"),
-                ("Find", "<Control>f"), ("Next match", "F3"), ("Previous match", "<Shift>F3"),
+                ("Find", "<Control>f"), ("Find and replace", "<Control>h"),
+                ("Next match", "F3"), ("Previous match", "<Shift>F3"),
                 ("Formatting", None)]
         rows += [(label, key) for label, key, _fn in self.format_actions_flat()]
         rows += [("Continue a list or quote", "Return"), ("Indent a list item, next table cell", "Tab"),
@@ -1403,12 +1454,68 @@ class Window(Gtk.Window):
         self.search_entry.grab_focus()
         self.search_entry.select_region(0, -1)
 
+    def open_replace(self):
+        """Ctrl+H: open the find bar with its Replace row showing."""
+        self.replace_row.set_no_show_all(False)
+        self.replace_row.show_all()
+        self.open_search()
+
+    def _is_current_match(self):
+        """Is the selected text a match for the search? (Replace only acts
+        on a match, so it never changes text you merely had selected.)"""
+        bounds = self.buffer.get_selection_bounds()
+        if not bounds:
+            return False
+        if self.search_ctx:
+            return self.search_ctx.get_occurrence_position(*bounds) > 0
+        return self.buffer.get_text(*bounds, True).lower() == self.search_entry.get_text().lower()
+
+    def replace_one(self):
+        """Replace the current match, then move on to the next one."""
+        new = self.replace_entry.get_text()
+        if self._is_current_match():
+            start, end = self.buffer.get_selection_bounds()
+            if self.search_ctx:
+                try:
+                    self.search_ctx.replace(start, end, new, -1)
+                except GLib.Error as e:
+                    self._flash(f"Couldn’t replace: {e.message}")
+                    return
+            else:
+                self.buffer.begin_user_action()
+                self.buffer.delete(start, end)
+                self.buffer.insert_at_cursor(new)
+                self.buffer.end_user_action()
+        self.find()   # select the next match, ready for the next Replace
+
+    def replace_all(self):
+        """Replace every match in the current tab, as a single undo step."""
+        find, new = self.search_entry.get_text(), self.replace_entry.get_text()
+        if not find:
+            return
+        if self.search_ctx:
+            try:
+                count = self.search_ctx.replace_all(new, -1)
+            except GLib.Error as e:
+                self._flash(f"Couldn’t replace: {e.message}")
+                return
+        else:   # without GtkSourceView: do it on the text directly
+            text, count = re.subn(re.escape(find), lambda _m: new, self.text(), flags=re.IGNORECASE)
+            if count:
+                self.buffer.begin_user_action()
+                self.buffer.set_text(text)
+                self.buffer.end_user_action()
+        self._flash(f"Replaced {count} match{'es' if count != 1 else ''}" if count else "No matches")
+        self._update_search_count()
+
     def _on_search_toggled(self, bar, _pspec):
         """The find bar opened or closed: highlight matches only while it's open."""
         on = bar.get_search_mode()
         if self.search_ctx:
             self.search_ctx.set_highlight(on)
         if not on:
+            self.replace_row.hide()   # Ctrl+F next time opens just the find row
+            self.replace_row.set_no_show_all(True)
             self.editor.grab_focus()
 
     def _on_search_key(self, _entry, event):
@@ -1498,6 +1605,7 @@ class Window(Gtk.Window):
             ("Insert table", "<Control><Alt>t", self.insert_table),
             None,
             ("Link to Zotero item", "<Control><Shift>k", self.link_zotero),
+            ("Insert footnote", "<Control><Alt>f", self.insert_footnote),
         ]
 
     def format_actions_flat(self):
@@ -1584,6 +1692,57 @@ class Window(Gtk.Window):
         buf.select_range(it(start_mark), it(end_mark))
         buf.delete_mark(start_mark)
         buf.delete_mark(end_mark)
+
+    def insert_footnote(self):
+        """Ctrl+Alt+F: add a footnote, or jump between a footnote and its note.
+
+        In the text: insert the next number, such as [^3], at the cursor (after
+        the selection, if there is one), add "[^3]: " where the footnotes are
+        kept, and put the cursor there, ready to type the note.
+        On a note's line: jump back to where the note is referenced."""
+        buf = self.buffer
+        text = self.text()
+        _start, _cursor, _end, line, _col = self._current_line()
+        on_note = FOOTNOTE_DEF.match(line)
+        if on_note:
+            ref = re.search(r"\[\^%s\](?!:)" % re.escape(on_note.group(1)), text)
+            if ref:
+                it = buf.get_iter_at_offset(ref.end())
+                buf.place_cursor(it)
+                self.scroll_editor_to(self.editor, it, 0.3)
+            else:
+                self._flash("This note isn’t referenced in the text")
+            return
+        label = next_footnote_label(text)
+        bounds = buf.get_selection_bounds()
+        where = bounds[1] if bounds else buf.get_iter_at_mark(buf.get_insert())
+        buf.begin_user_action()
+        buf.insert(where, f"[^{label}]")
+        lines = self.text().split("\n")
+        n = footnote_definition_line(lines)
+        # A blank line before the notes, unless the line above is a note too.
+        if n >= len(lines):
+            # At the very end. If the text ends with a line break, the last
+            # "line" is empty, and the one to look at is the line before it.
+            ends_with_break = lines[-1] == ""
+            above = lines[-2] if ends_with_break and len(lines) > 1 else lines[-1]
+            lead = "" if (not above.strip() or FOOTNOTE_DEF.match(above)) else "\n"
+            it = buf.get_end_iter()
+            note = ("" if ends_with_break else "\n") + lead + f"[^{label}]: "
+        else:
+            above = lines[n - 1] if n > 0 else ""
+            lead = "" if (not above.strip() or FOOTNOTE_DEF.match(above)) else "\n"
+            it = buf.get_iter_at_line(n)
+            note = lead + f"[^{label}]: \n" + ("\n" if lines[n].strip() else "")
+        mark = buf.create_mark(None, it, True)
+        buf.insert(it, note)
+        buf.end_user_action()
+        # The cursor goes just after "[^3]: ", ready for the note.
+        cursor = buf.get_iter_at_mark(mark)
+        cursor.forward_chars(len(note) - len(note.lstrip("\n")) + len(f"[^{label}]: "))
+        buf.delete_mark(mark)
+        buf.place_cursor(cursor)
+        self.scroll_editor_to(self.editor, cursor, 0.4)
 
     def insert_link(self):
         """Turn the selection into [text](url), selecting the part to fill in."""
@@ -2209,6 +2368,7 @@ class Window(Gtk.Window):
             act("Insert table", "Insert Table…"), act("Tidy table", "Tidy This Table"),
             self._item("Tidy All Tables", self.tidy_all_tables)])
         for item in [None, act("Bold"), act("Italic"), act("Inline code"), act("Link"),
+                     act("Insert footnote", "Footnote"),
                      paragraph, table, self._zotero_submenu()]:
             popup.append(item or Gtk.SeparatorMenuItem())
         # Tidy up separators left doubled, or at either end, by the removals.
@@ -3172,9 +3332,73 @@ class Window(Gtk.Window):
 # =============================================================================
 # 9. main(): starts the program
 # =============================================================================
+# One window for everything: when Galley is already running, starting it
+# again (say, by double-clicking a file in Files) hands the files to the
+# running window over a small local "socket" (a private channel between
+# programs on your computer), then quits, so they open as tabs instead of in
+# a second window. Start with --new-window to get a separate window anyway.
+SOCKET = Path(GLib.get_user_runtime_dir()) / "galley.sock"
+
+
+def send_to_running(files, css):
+    """Pass files to a Galley that's already running. True if one was there."""
+    try:
+        client = Gio.SocketClient()
+        connection = client.connect(Gio.UnixSocketAddress.new(str(SOCKET)), None)
+        message = json.dumps({"files": files, "css": css}) + "\n"
+        connection.get_output_stream().write_all(message.encode("utf-8"), None)
+        connection.close(None)
+        return True
+    except GLib.Error:
+        return False   # nobody's listening: this Galley will be the one window
+
+
+def listen_for_files(win):
+    """Accept files sent by later launches, and open them in `win`."""
+    try:
+        SOCKET.unlink()   # left over from a Galley that didn't exit cleanly
+    except OSError:
+        pass
+    service = Gio.SocketService()
+    try:
+        service.add_address(Gio.UnixSocketAddress.new(str(SOCKET)), Gio.SocketType.STREAM,
+                            Gio.SocketProtocol.DEFAULT, None)
+    except GLib.Error:
+        return None   # couldn't listen: later launches open their own windows
+
+    def incoming(_service, connection, _source):
+        """A later launch has sent us its files: open them as tabs."""
+        reader = Gio.DataInputStream.new(connection.get_input_stream())
+        line, _length = reader.read_line_utf8(None)
+        connection.close(None)
+        try:
+            request = json.loads(line or "{}")
+        except ValueError:
+            return False
+        if request.get("css"):
+            win.set_css(request["css"])
+        for path in request.get("files", []):
+            win.open_path(path)
+        win.present()   # bring the window forward
+        return False
+
+    service.connect("incoming", incoming)
+    service.start()
+    win.connect("destroy", lambda _w: SOCKET.unlink(missing_ok=True))
+    return service
+
+
 def main():
-    # Lets the desktop match the window to galley.desktop (dock icon, etc.).
     """Start Galley: set its name and icons, open the window, and run until it closes."""
+    args = sys.argv[1:]
+    new_window = "--new-window" in args
+    args = [a for a in args if a != "--new-window"]
+    css = next((a for a in args if a.lower().endswith(".css")), None)
+    files = [str(Path(a).resolve()) for a in args if a != css]
+    css = str(Path(css).resolve()) if css else None
+    if not new_window and send_to_running(files, css):
+        return   # the running Galley has them now
+    # Lets the desktop match the window to galley.desktop (dock icon, etc.).
     GLib.set_prgname(APP_ID)
     GLib.set_application_name("Galley")
     install_icons()
@@ -3186,10 +3410,10 @@ def main():
         manager = GtkSource.StyleSchemeManager.get_default()
         if str(user_styles) not in manager.get_search_path():
             manager.append_search_path(str(user_styles))
-    args = sys.argv[1:]
-    css = next((a for a in args if a.lower().endswith(".css")), None)
-    win = Window([a for a in args if a != css], css)
+    win = Window(files, css)
     win.show_all()
+    if not new_window:
+        win.listener = listen_for_files(win)   # kept, so it keeps listening
     Gtk.main()
 
 

@@ -13,9 +13,9 @@
 
 Galley puts your Markdown on the left and a styled preview on the right. The preview updates as you type, uses any CSS stylesheet you choose, and exports to PDF with working links, footnotes and page numbers. A side panel shows an outline of your document or searches your Zotero library, so you can link what you write to your sources and build a bibliography from those links. Galley is a single Python file built on GTK and WebKit, which most Linux desktops already have.
 
-
+<!-- Add a screenshot: save one as docs/screenshot.png and uncomment this line.
 ![Galley with a document open: Markdown on the left, typeset preview on the right](docs/screenshot.png)
-
+-->
 
 ## Features
 
@@ -26,7 +26,8 @@ Galley puts your Markdown on the left and a styled preview on the right. The pre
 - **Formatting shortcuts** and a right-click menu for bold, italics, code, links, headings, lists and quotes.
 - **Smart lists**: Enter continues a list, numbered list or quote, and ends it on an empty item. Tab and Shift+Tab indent and outdent.
 - **Tables**: insert a new table, tidy one or every table so the columns line up, and move between cells with Tab. Table rows never wrap in the editor, so tidied tables stay neat.
-- **Find** with highlighted matches and a match counter.
+- **Find and replace** with highlighted matches, a match counter, and Replace All as a single undo step.
+- **Footnotes** with one shortcut: Galley numbers the note, adds it where your notes are kept, and takes you there to write it. Press it again to go back.
 - **Spell checking**, Markdown highlighting, undo, and editor themes in light and dark.
 - **A comfortable column**: set a maximum line length, so text stays readable in a full-screen or tiled window.
 - **Focus mode**: full screen, editor only, the current line kept mid-screen and other paragraphs dimmed.
@@ -35,7 +36,7 @@ Galley puts your Markdown on the left and a styled preview on the right. The pre
 **Organizing**
 
 - **Outline** of the document's headings in the side panel. Click one to jump there in the editor and preview.
-- **YAML front matter**: `title`, `subtitle`, `author` and `date` appear as a title block and set the PDF's properties.
+- **YAML front matter** is recognized and left out of the preview and PDF entirely.
 - **Smart punctuation** in the preview and PDF: curly quotes, en and em dashes, and ellipses. Your source stays as you typed it.
 
 **Zotero**
@@ -129,15 +130,17 @@ galley                          # reopens the tabs you had last time
 galley notes.md                 # open a file
 galley week1.md week2.md        # several files, each in its own tab
 galley essay.md folio.css       # with a particular stylesheet
+galley --new-window notes.md    # a separate window, even if Galley is already open
 ```
+
+If Galley is already open, files you open from a terminal or the Files app join the existing window as new tabs.
 
 The header bar keeps to the essentials, leaving room to drag the window:
 
-- **File** — new tab, open, open recent, save, export PDF or HTML, copy as formatted text, close tab, quit.
-- **Settings** — focus mode, autosave, text size, line length, editor theme, stylesheet, bibliography style, and a list of keyboard shortcuts.
-- **Save** — grayed out when there's nothing to save.
-- **Panel** — shows or hides the side panel. Drag its edge to resize it.
-- **Preview** — shows or hides the preview.
+- **File** and **Save** on the left. File has new tab, open, open recent, save, export PDF or HTML, copy as formatted text, close tab and quit. Save is grayed out when there's nothing to save.
+- Three icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline and Citations), and the **three bars** open Settings: focus mode, autosave, text size, editor font, line length, bibliography style, editor theme, stylesheet, and a list of keyboard shortcuts.
+
+The tabs run across the top of the window, above the editor and preview, and a status bar along the bottom shows the word count and the preview's stylesheet. Drag the side panel's edge to resize it.
 
 Right-click in the editor for formatting, tables and Zotero commands.
 
@@ -155,8 +158,10 @@ Settings → Keyboard Shortcuts (or F1) lists them all inside Galley.
 | Focus mode (Esc to leave) | F11 |
 | Larger and smaller text | Ctrl+plus, Ctrl+minus |
 | Find, next match, previous match | Ctrl+F, F3, Shift+F3 |
+| Find and replace | Ctrl+H |
 | Bold, italic, inline code | Ctrl+B, Ctrl+I, Ctrl+` |
 | Insert a link | Ctrl+K |
+| Insert a footnote, or jump between a footnote and its note | Ctrl+Alt+F |
 | Heading level 1 to 6, normal text | Ctrl+1 to Ctrl+6, Ctrl+0 |
 | Bulleted list, numbered list, quote | Ctrl+Shift+L, Ctrl+Shift+O, Ctrl+Shift+Q |
 | Insert table, tidy table | Ctrl+Alt+T, Ctrl+Shift+T |
@@ -171,7 +176,7 @@ Formatting shortcuts toggle: press Ctrl+B again to remove bold. With nothing sel
 
 ### Front matter
 
-A YAML block at the top of a file is hidden from the preview and used for the title block and the PDF's properties:
+A YAML block at the top of a file is recognized and left out of the preview, the PDF and the HTML export, so nothing in it appears on the page. It's still used for two things you can't see: the PDF's title and author properties, and the HTML export's page title.
 
 ```yaml
 ---
@@ -234,9 +239,16 @@ The preview uses your stylesheet's screen rules and the PDF its print rules, so 
 
 **Editor themes** are GtkSourceView 4 style schemes. Copy them into `~/.local/share/gtksourceview-4/styles/` and restart Galley; they appear under Settings → Editor Theme. Most gedit themes work too. The repository includes Ember Light and Dark (Markdown structure in orange), Galley Braun Light and Galley Leaf.
 
+## Testing
+
+Galley comes with automated tests for its text handling: front matter, Markdown conversion, word counts, tables, lists, headings, footnotes, Zotero searches and bibliography entries. Run them after changing Galley:
+
+```bash
+python3 -m unittest discover tests
+```
+
 ## Known limitations
 
-- Opening a file from the Files app while Galley is running starts a second window rather than a new tab.
 - `~~strikethrough~~` isn't supported by the Markdown converter.
 - The editor's highlighting colors YAML front matter as ordinary Markdown.
 - `zotero:` links only work on a computer with your Zotero library, and `collection:` searches don't include subcollections.
