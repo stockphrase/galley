@@ -251,7 +251,7 @@ The preview uses your stylesheet's screen rules and the PDF its print rules, so 
 Galley comes with automated tests for its text handling: front matter, Markdown conversion, word counts, tables, lists, headings, footnotes, Zotero searches and bibliography entries. Run them after changing Galley:
 
 ```bash
-python3 -m unittest discover tests
+python3 -m unittest discover test
 ```
 
 ## Known limitations
