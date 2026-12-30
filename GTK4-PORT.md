@@ -2,7 +2,7 @@
 
 ## Why
 
-GTK 3 is in maintenance mode. Galley works well on it, but GTK 4 brings sharper text at fractional scaling, text boxes that size themselves correctly, modern spell checking (libspelling), and the Flatpak runtimes Galley will need after GNOME 51 ends (around September 2027). It also lets several of Galley's GTK 3 workarounds be deleted.
+GTK 3 is in maintenance mode. Galley works well on it, but GTK 4 brings sharper text at fractional scaling, text boxes that size themselves correctly, modern spell checking (libspelling). It also lets several of Galley's GTK 3 workarounds be deleted.
 
 ## Ground rules
 
@@ -45,7 +45,7 @@ GTK 4.14.5, GtkSourceView 5.12, WebKit 6.0 (2.52), and libspelling 0.2, through 
 - **Note box sizing** (`_fit_note`, `_fit_note_later`): Galley measures each note's text with Pango because a GTK 3 text box can't size itself. In GTK 4 it can: delete the workaround and let the box size itself, then check long notes show in full.
 - **`PANEL_SCROLL = EXTERNAL`**: stops panel contents from setting the panel's width. Check whether GTK 4 still needs it; keep it if the panel won't shrink without it.
 - **The shrinking-button and panel-width workarounds** (`shrinking_button`, non-homogeneous stack): re-test, and keep only what's still needed.
-- **Single instance**: GTK 3 Galley uses a private socket so a second launch sends its files to the running window. `Gtk.Application` does this itself, but it needs an application ID, and on Wayland the window is matched to its launcher by that ID. Using `io.github.stockphrase.Galley` means renaming the launcher to `io.github.stockphrase.Galley.desktop` (the Flatpak already uses that name). Discuss with Alan before changing the launcher.
+- **Single instance**: GTK 3 Galley uses a private socket so a second launch sends its files to the running window. `Gtk.Application` does this itself, but it needs an application ID, and on Wayland the window is matched to its launcher by that ID. Using `io.github.stockphrase.Galley` means renaming the launcher to `io.github.stockphrase.Galley.desktop`. Discuss with Alan before changing the launcher.
 - **Menus styled separately by each window theme**: GTK 4's menus are popovers, so the theme rules for `menu`/`menuitem` become rules for `popover.menu` and its items. Recheck every theme.
 - **The tab row** (a `Gtk.Notebook` holding empty placeholder pages, with the editors in a `Gtk.Stack`): this still works in GTK 4. Keep it unless there's a clear gain.
 
@@ -90,11 +90,13 @@ Each stage ends with `galley4` running and the tests passing. Tick items off her
 
 ### Stage 4: finishing
 
+*Status: spell checking (editor and note boxes), the window themes with their theme button and Settings choices, and the drawn icons are written; none has been tried in a window, so nothing below is ticked. Window-theme style rules are rewritten for GTK 4 and checked by `test/test_themes.py` (GTK reads them without complaint; how they look is Alan's call). Spell checking: libspelling is now installed here and the checker loads (Enchant 2); Galley still goes without it quietly if it's missing on the other machine. One-window handling now uses `Gtk.Application` (application ID `io.github.stockphrase.Galley`); the matching launcher file is in `launcher/` for Alan to install himself (not tried: it needs a window and the desktop's session bus). The README and website are updated for GTK 4 (they describe the program installed as `galley`, which is accurate once `galley4` replaces it). Flatpak is dropped from the plan. Waiting on Alan: replacing `galley` (he chose to wait until he's tried `galley4`).*
+
 - [ ] Spell checking with libspelling, in the editor and the note boxes
 - [ ] Window themes (Al Dark, Meadow, Nord, Follow System), their partner editor themes, the cycle button, menus and popovers styled in each
 - [ ] Galley's own icons
 - [ ] One window for all files (single instance)
-- [ ] Update the README and website; update the Flatpak recipe to a GTK 4 runtime
+- [x] Update the README and website (Flatpak dropped from the plan)
 - [ ] With Alan's agreement, replace `galley` with `galley4`
 
 ## Testing

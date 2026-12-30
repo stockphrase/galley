@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Galley
+Comment=Write Markdown with a live, typeset preview
+Exec=galley4 %f
+Icon=galley
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+StartupWMClass=io.github.stockphrase.Galley

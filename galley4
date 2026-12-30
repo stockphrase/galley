@@ -75,11 +75,15 @@ gi.require_version("GtkSource", "5")
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, GtkSource, Pango, WebKit
 
 # libspelling adds spell checking: misspellings are underlined, and
-# right-clicking one offers suggestions. (Added in stage 4 of the port.)
+# right-clicking one offers suggestions.
 try:
     gi.require_version("Spelling", "1")
     from gi.repository import Spelling
-except (ValueError, ImportError):
+    # On some systems the description of the library (gir1.2-spelling-1) is
+    # installed but the library itself (libspelling-1-1) isn't: ask it for
+    # something, so that case is noticed here and spell checking is skipped.
+    Spelling.Checker.get_default()
+except (ValueError, ImportError, GLib.Error):
     Spelling = None
 
 # Python-Markdown converts Markdown to HTML. Without it, the preview says so.
@@ -122,9 +126,13 @@ def save_settings(settings):
         pass
 
 
-# Inside a Flatpak, Galley goes by its app ID, so the desktop can match the
-# window to its launcher and icon. Installed directly, it's plain "galley".
-APP_ID = os.environ.get("FLATPAK_ID", "galley")
+# Galley's application ID: the name GTK and the desktop know it by. The desktop
+# matches the window to its launcher by this name, so the launcher file is
+# called io.github.stockphrase.Galley.desktop (see the launcher folder). It
+# also lets GTK keep to one running Galley: starting it again hands the files
+# to the running window. ICON_NAME is the name of the installed icon.
+APP_ID = "io.github.stockphrase.Galley"
+ICON_NAME = "galley"
 
 
 # =============================================================================
@@ -1050,31 +1058,26 @@ WINDOW_THEMES = {
 THEME_CYCLE = ["al-dark", "meadow", "nord"]   # the order the header button goes through
 
 
-# NOTE: these style rules are still the GTK 3 ones. They aren't used yet;
-# stage 4 of the port rewrites them for GTK 4's different widget names.
-
 def window_theme_css(t):
     """The style rules for one window theme. They override the desktop theme
-    inside Galley's window (the "galley-win" class) and in its menus and
-    drop-downs, which GTK draws as separate small windows."""
+    inside Galley's window (the "galley-win" class). GTK 4 draws menus and
+    drop-downs as "popovers" hanging off the widget they belong to, so rules
+    starting with window.galley-win reach them too."""
     return f"""
 window.galley-win, window.galley-win .background {{ background-color: {t['win']}; color: {t['fg']}; }}
 window.galley-win headerbar {{ background: {t['head']}; color: {t['headfg']};
     border-bottom: 1px solid {t['line']}; box-shadow: none; }}
-window.galley-win headerbar .title {{ color: {t['headfg']}; }}
-window.galley-win headerbar .subtitle {{ color: {t['dim']}; }}
-window.galley-win headerbar menubar, window.galley-win headerbar menubar > menuitem {{
-    background: transparent; color: {t['headfg']}; box-shadow: none; }}
-window.galley-win headerbar menubar > menuitem:hover {{ background: {t['btnon']}; color: {t['btnonfg']}; }}
+window.galley-win headerbar label, window.galley-win headerbar windowtitle label {{ color: {t['headfg']}; }}
 window.galley-win button {{ background-image: none; background-color: {t['btn']}; color: {t['btnfg']};
     border: 1px solid {t['btnline']}; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }}
 window.galley-win button:hover {{ background-color: mix({t['btn']}, {t['btnfg']}, 0.08); }}
 window.galley-win button:checked, window.galley-win button:active {{
     background-color: {t['btnon']}; color: {t['btnonfg']}; border-color: {t['btnonline']}; }}
 window.galley-win button:disabled {{ color: alpha({t['btnfg']}, 0.45); }}
-window.galley-win entry {{ background: {t['entry']}; color: {t['fg']}; border: 1px solid {t['btnline']};
-    box-shadow: none; }}
-window.galley-win entry:focus {{ border-color: {t['accent']}; }}
+window.galley-win entry, window.galley-win searchentry, window.galley-win spinbutton {{
+    background: {t['entry']}; color: {t['fg']}; border: 1px solid {t['btnline']}; box-shadow: none; }}
+window.galley-win entry:focus-within, window.galley-win searchentry:focus-within {{
+    border-color: {t['accent']}; }}
 window.galley-win .dim-label {{ color: {t['dim']}; opacity: 1; }}
 window.galley-win paned > separator {{ background: {t['line']}; }}
 window.galley-win searchbar, window.galley-win searchbar > revealer > box {{
@@ -1082,11 +1085,10 @@ window.galley-win searchbar, window.galley-win searchbar > revealer > box {{
 window.galley-win .galley-status {{ background: {t['head']}; color: {t['dim']}; }}
 window.galley-win .galley-panel, window.galley-win .galley-panel scrolledwindow,
 window.galley-win .galley-panel viewport, window.galley-win .galley-panel list,
-window.galley-win .galley-panel row, window.galley-win .galley-panel treeview.view {{
+window.galley-win .galley-panel listview, window.galley-win .galley-panel row {{
     background-color: {t['panel']}; color: {t['fg']}; }}
 window.galley-win .galley-panel row:hover {{ background-color: mix({t['panel']}, {t['fg']}, 0.06); }}
-window.galley-win .galley-panel row:selected, window.galley-win .galley-panel treeview.view:selected {{
-    background-color: {t['sel']}; color: {t['selfg']}; }}
+window.galley-win .galley-panel row:selected {{ background-color: {t['sel']}; color: {t['selfg']}; }}
 window.galley-win notebook.galley-tabs > header {{ background: {t['tabrow']}; }}
 window.galley-win notebook.galley-tabs > header > tabs > tab {{ background: {t['tabbg']};
     color: {t['tabfg']}; border-color: {t['line']}; }}
@@ -1096,7 +1098,8 @@ window.galley-win notebook.galley-tabs > header > tabs > tab button {{ backgroun
     border-color: transparent; }}
 window.galley-win textview.galley-note text {{ background: {t['page']}; color: {t['fg']}; }}
 window.galley-win .galley-note-body {{ background: {t['page']}; }}
-window.galley-win infobar {{ background: {t['btn']}; color: {t['fg']}; }}
+window.galley-win .galley-notice {{ background: {t['btn']}; color: {t['fg']};
+    border-bottom: 1px solid {t['btnline']}; }}
 window.galley-win button.flat, window.galley-win headerbar button.titlebutton {{
     background: transparent; border-color: transparent; }}
 window.galley-win button.flat:hover, window.galley-win headerbar button.titlebutton:hover {{
@@ -1107,31 +1110,24 @@ window.galley-win button.galley-note-tab:checked {{ border-left-color: {t['accen
     border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
 window.galley-win .galley-note-body {{ border: 1px solid alpha({t['accent']}, 0.45); border-top: none;
     border-left: 3px solid {t['accent']}; }}
-/* Menus and drop-downs: GTK draws each as a small window of its own, so
-   they're styled here directly rather than through Galley's window. (These
-   rules only affect Galley, which loads them.) */
-menu, .menu, .context-menu {{ background-color: {t['btn']}; color: {t['fg']};
-    border: 1px solid {t['line']}; }}
-menu menuitem, .menu menuitem, .context-menu menuitem {{ background: transparent; color: {t['fg']};
-    text-shadow: none; }}
-menu menuitem label, .menu menuitem label {{ color: inherit; }}
-menu menuitem accelerator, .menu menuitem accelerator {{ color: {t['dim']}; }}
-menu menuitem:hover, .menu menuitem:hover, .context-menu menuitem:hover {{
+/* Menus and drop-downs (popovers). */
+window.galley-win popover > contents, window.galley-win popover.background > contents {{
+    background-color: {t['btn']}; color: {t['fg']}; border: 1px solid {t['line']}; }}
+window.galley-win popover label, window.galley-win popover modelbutton {{ color: {t['fg']}; }}
+window.galley-win popover modelbutton {{ background: transparent; text-shadow: none; }}
+window.galley-win popover modelbutton:hover, window.galley-win popover modelbutton:focus {{
     background-color: {t['sel']}; color: {t['selfg']}; }}
-menu menuitem:hover accelerator, .menu menuitem:hover accelerator {{ color: alpha({t['selfg']}, 0.8); }}
-menu menuitem:disabled, .menu menuitem:disabled {{ color: alpha({t['fg']}, 0.45); }}
-menu menuitem check, menu menuitem radio, menu menuitem arrow {{ color: inherit; }}
-menu separator, .menu separator {{ background: {t['line']}; }}
-menu arrow {{ background: {t['btn']}; color: {t['fg']}; }}
-popover, popover.background {{ background-color: {t['btn']}; color: {t['fg']};
-    border: 1px solid {t['line']}; }}
-popover list, popover row {{ background: transparent; color: {t['fg']}; }}
-popover row:hover, popover row:selected {{ background-color: {t['sel']}; color: {t['selfg']}; }}
+window.galley-win popover modelbutton:hover label, window.galley-win popover modelbutton:focus label {{
+    color: {t['selfg']}; }}
+window.galley-win popover modelbutton:disabled label {{ color: alpha({t['fg']}, 0.45); }}
+window.galley-win popover separator {{ background: {t['line']}; }}
+window.galley-win popover list, window.galley-win popover row, window.galley-win popover listview {{
+    background: transparent; color: {t['fg']}; }}
+window.galley-win popover row:hover, window.galley-win popover row:selected {{
+    background-color: {t['sel']}; color: {t['selfg']}; }}
+window.galley-win popover button {{ background: transparent; border-color: transparent; }}
+window.galley-win popover button:hover {{ background-color: {t['sel']}; color: {t['selfg']}; }}
 """
-
-
-
-
 
 
 # Editor themes made for the window themes, written out at startup so
@@ -1275,6 +1271,31 @@ def ask_and_wait(start):
     return answer[0]
 
 
+def add_spell_checking(buffer, view, menu=None):
+    """Underline misspelled words in `view` (which shows `buffer`, a
+    GtkSource.Buffer), and offer corrections at the top of its right-click
+    menu, above `menu`'s items. Returns the spelling "adapter", or None when
+    spell checking isn't available (then `menu` is used on its own)."""
+    adapter = None
+    if Spelling:
+        try:
+            adapter = Spelling.TextBufferAdapter.new(buffer, Spelling.Checker.get_default())
+        except (GLib.Error, TypeError):
+            adapter = None
+    if adapter is None:
+        if menu:
+            view.set_extra_menu(menu)
+        return None
+    combined = Gio.Menu()
+    combined.append_section(None, adapter.get_menu_model())   # corrections, Add to Dictionary…
+    if menu:
+        combined.append_section(None, menu)
+    view.set_extra_menu(combined)
+    view.insert_action_group("spelling", adapter)   # the actions those items run
+    adapter.set_enabled(True)
+    return adapter
+
+
 # =============================================================================
 # 7. class Doc: one open file (one tab)
 # =============================================================================
@@ -1322,7 +1343,7 @@ class Doc:
         self.editor.add_controller(keys)
         # Galley's items at the bottom of the right-click menu. Just before it
         # opens, its Zotero submenu is brought up to date for where you clicked.
-        self.editor.set_extra_menu(win.editor_menu)
+        self.spelling = add_spell_checking(self.buffer, self.editor, win.editor_menu)
         click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
         click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         click.connect("pressed", lambda _g, _n, x, y: win._update_zotero_menu(x, y))
@@ -1392,6 +1413,61 @@ class Doc:
     def show_notice(self, on):
         """Show or hide the "changed by another program" notice."""
         self.infobar.set_reveal_child(on)
+
+
+def galley_css(face, size, accent):
+    """Galley's own style rules: the editor's font and size (`face` is extra
+    font rules, `size` in points), the side panel's lists, the Notes view in
+    the accent colour, the tabs, and the notice bar."""
+    return (
+        f".galley-editor {{ {face}font-size: {size:.1f}pt; }}"
+        # The outline and lists: a little smaller than the editor text,
+        # rows close together.
+        f".galley-outline label {{ font-size: {size * 0.9:.1f}pt; }}"
+        ".galley-outline row { min-height: 0; padding: 0; }"
+        ".galley-outline-top { font-weight: bold; }"
+        f".galley-zotero-notice {{ color: {accent}; }}"
+        f"textview.galley-note {{ font-size: {size * 0.92:.1f}pt; }}"
+        # The Notes view: each note a button, stacked like vertical tabs;
+        # the open one joined to its editing box beneath. Orange accents:
+        # a stripe down each tab's left edge (stronger on the open one,
+        # which is also tinted), carried on down its box.
+        "button.galley-note-tab { padding: 5px 8px; border-radius: 6px; "
+        f"  border-left: 3px solid alpha({accent}, 0.45); }}"
+        "button.galley-note-tab:checked { border-bottom-left-radius: 0; "
+        f"  border-bottom-right-radius: 0; border-left-color: {accent}; "
+        f"  background-image: none; background-color: alpha({accent}, 0.16); }}"
+        f".galley-note-body {{ border: 1px solid alpha({accent}, 0.45); border-top: none; "
+        f"  border-left: 3px solid {accent}; "
+        "  border-radius: 0 0 6px 6px; background: @theme_base_color; padding: 2px 0 0; }"
+        "textview.galley-note, textview.galley-note text { background: transparent; }"
+        # The panel's Outline / Citations / Files / Notes buttons: compact.
+        f".galley-switcher button {{ min-height: 0; min-width: 0; padding: 1px 10px; "
+        f"font-size: {size * 0.85:.1f}pt; }}"
+        # The notice that another program changed the file.
+        ".galley-notice { background: alpha(#f5c211, 0.22); padding: 4px 8px; "
+        "  border-bottom: 1px solid alpha(#f5c211, 0.6); }"
+        # The tab row: its (empty) page area takes no space below the tabs.
+        ".galley-tabs > stack { min-height: 0; }"
+        # Tabs shaped like the tabs of manila folders: rounded at the top,
+        # the ones behind slightly shaded, the current one lifted in front.
+        # The colours come from your desktop theme (@theme_...), so they
+        # suit light and dark themes alike.
+        "notebook.galley-tabs > header { border: none; box-shadow: none; "
+        "  background: alpha(@theme_fg_color, 0.035); padding: 5px 8px 0; }"
+        "notebook.galley-tabs > header > tabs > tab { min-height: 0; "
+        "  padding: 3px 8px; margin: 0 2px 0 0; "
+        "  border: 1px solid alpha(@theme_fg_color, 0.14); border-bottom: none; "
+        "  border-radius: 10px 10px 0 0; box-shadow: none; "
+        "  background: alpha(@theme_fg_color, 0.07); color: alpha(@theme_fg_color, 0.7); }"
+        "notebook.galley-tabs > header > tabs > tab:hover { "
+        "  background: alpha(@theme_fg_color, 0.11); }"
+        "notebook.galley-tabs > header > tabs > tab:checked { "
+        "  background: @theme_base_color; color: @theme_fg_color; "
+        "  border-color: alpha(@theme_fg_color, 0.22); }"
+        "notebook.galley-tabs > header > tabs > tab button { min-height: 0; min-width: 0; "
+        "  padding: 0 1px; margin-left: 3px; }"
+    )
 
 
 # =============================================================================
@@ -1466,6 +1542,12 @@ class Window(Gtk.ApplicationWindow):
         self.footnote_problems = []
         self.footnote_repeats = {}
         self.footnote_order = None
+        # The window theme ("system", or one of WINDOW_THEMES), and whether
+        # choosing one also switches the editor to its partner theme.
+        self.window_theme = settings.get("window_theme", "system")
+        if self.window_theme not in WINDOW_THEMES:
+            self.window_theme = "system"
+        self.theme_sets_editor = bool(settings.get("theme_sets_editor", True))
         self.note_accent = NOTE_ORANGE
         # The side panel: which side, and which of its views are offered.
         self.panel_side = "left" if settings.get("panel_side") == "left" else "right"
@@ -1514,6 +1596,9 @@ class Window(Gtk.ApplicationWindow):
                                        "Show or hide the preview (Ctrl+Shift+P)")
         self.preview_btn.set_action_name("win.preview")
         self.header.pack_end(self.preview_btn)
+        self.theme_btn = icon_button(Gtk.Button, "galley-theme-symbolic", "Theme", "Window theme")
+        self.theme_btn.set_action_name("win.cycle-theme")
+        self.header.pack_end(self.theme_btn)
 
         # The tab row, one tab per open file. It spans the whole window, above
         # the editor and the preview alike (both show the current tab's file).
@@ -1637,7 +1722,16 @@ class Window(Gtk.ApplicationWindow):
         self.zoom_css.connect("parsing-error", self._on_css_error)
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), self.zoom_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # The window theme's style rules: a step above Galley's other rules,
+        # so the theme's colours win.
         self.add_css_class("galley-win")
+        self.theme_css = Gtk.CssProvider()
+        self.theme_css.connect("parsing-error", self._on_css_error)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), self.theme_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.system_prefers_dark = Gtk.Settings.get_default().get_property(
+            "gtk-application-prefer-dark-theme")
+        self.apply_window_theme(self.window_theme, starting=True)
 
         self.connect("close-request", self._on_close_request)
         self.connect("destroy", self._on_destroy)
@@ -1868,6 +1962,10 @@ class Window(Gtk.ApplicationWindow):
                          lambda on, n=name: self.set_panel_view(n, on))
         self._radio("zotero-style", load_settings().get("zotero_style", ZOTERO_STYLES[0][0]),
                     lambda sid: self._save_setting("zotero_style", sid))
+        self._radio("window-theme", self.window_theme, self.apply_window_theme)
+        self._toggle("theme-sets-editor", self.theme_sets_editor,
+                     lambda on: self._set_flag("theme_sets_editor", on))
+        self._action("cycle-theme", self.cycle_window_theme)
         self._toggle("preview", self.preview_on, self._apply_preview, ["<Control><Shift>p"])
         self._toggle("focus-mode", False, self._apply_focus_mode, ["F11"])
         self._toggle("autosave", self.autosave, self._apply_autosave)
@@ -1933,6 +2031,14 @@ class Window(Gtk.ApplicationWindow):
         section.append("Editor Font…", "win.editor-font")
         section.append("Use System Font", "win.system-font")
         section.append_submenu("Line Length", self._radio_items("line-length", LINE_LENGTHS))
+        themes = Gio.Menu()
+        themes.append_section(None, self._radio_items(
+            "window-theme", [("system", "Follow System")]
+            + [(tid, WINDOW_THEMES[tid]["name"]) for tid in THEME_CYCLE]))
+        pairing = Gio.Menu()
+        pairing.append("Change the Editor Theme Too", "win.theme-sets-editor")
+        themes.append_section(None, pairing)
+        section.append_submenu("Window Theme", themes)
         section.append_submenu("Editor Theme", self._radio_items("editor-theme", self._theme_choices()))
         styles = [(sid, name) for sid, name, _heading in ZOTERO_STYLES]
         section.append_submenu("Bibliography Style", self._radio_items("zotero-style", styles))
@@ -1956,7 +2062,8 @@ class Window(Gtk.ApplicationWindow):
     def _set_flag(self, key, on):
         """Turn one of the footnote on/off settings on or off, and remember it."""
         attribute = {"keep_footnotes_in_order": "keep_footnotes_in_order",
-                     "renumber_footnotes_on_save": "renumber_on_save"}[key]
+                     "renumber_footnotes_on_save": "renumber_on_save",
+                     "theme_sets_editor": "theme_sets_editor"}[key]
         setattr(self, attribute, on)
         self._save_setting(key, on)
 
@@ -2000,6 +2107,56 @@ class Window(Gtk.ApplicationWindow):
         """Switch editor theme and remember the choice."""
         self.apply_theme(scheme_id)
         self._save_setting("editor_theme", scheme_id)
+
+    def apply_window_theme(self, theme_id, starting=False):
+        """Use a window theme ("system" for none of Galley's own), and, if
+        that's turned on, its partner editor theme. Remembered for next time."""
+        if theme_id not in WINDOW_THEMES:
+            theme_id = "system"
+        self.window_theme = theme_id
+        theme = WINDOW_THEMES.get(theme_id)
+        self.theme_css.load_from_string(window_theme_css(theme) if theme else "")
+        # Dialogs come from the desktop theme: ask for its dark or light
+        # variant to match.
+        Gtk.Settings.get_default().set_property(
+            "gtk-application-prefer-dark-theme",
+            theme["dark"] if theme else self.system_prefers_dark)
+        self.note_accent = theme["accent"] if theme else NOTE_ORANGE
+        if not starting:
+            self._save_setting("window_theme", theme_id)
+            if self.lookup_action("window-theme").get_state().get_string() != theme_id:
+                self.lookup_action("window-theme").set_state(GLib.Variant.new_string(theme_id))
+            if theme and self.theme_sets_editor:
+                known = [sid for sid, _name in self._theme_choices()]
+                if theme["scheme"] in known:
+                    # Ticks the partner theme in the menu, and switches to it.
+                    self.lookup_action("editor-theme").change_state(
+                        GLib.Variant.new_string(theme["scheme"]))
+                else:
+                    self._flash(f"The {theme['name']} editor theme isn’t installed")
+            self.apply_zoom()               # the Notes view's accents follow the theme
+            self.notes_signature = None     # rebuild the notes in the new accent
+            self.update_notes()
+        self._update_theme_button()
+
+    def cycle_window_theme(self):
+        """The header bar's theme button: on to the next theme in the cycle."""
+        if self.window_theme in THEME_CYCLE:
+            nxt = THEME_CYCLE[(THEME_CYCLE.index(self.window_theme) + 1) % len(THEME_CYCLE)]
+        else:
+            nxt = THEME_CYCLE[0]
+        self.apply_window_theme(nxt)
+        self._flash(f"Theme: {WINDOW_THEMES[nxt]['name']}", seconds=2)
+
+    def _update_theme_button(self):
+        """Say on the theme button which theme is on, and which comes next."""
+        if self.window_theme in THEME_CYCLE:
+            now = WINDOW_THEMES[self.window_theme]["name"]
+            nxt = THEME_CYCLE[(THEME_CYCLE.index(self.window_theme) + 1) % len(THEME_CYCLE)]
+        else:
+            now, nxt = "following your system", THEME_CYCLE[0]
+        self.theme_btn.set_tooltip_text(f"Theme: {now}. Click for {WINDOW_THEMES[nxt]['name']} "
+                                        "(Settings → Window Theme for more)")
 
     def set_content(self, content, doc=None):
         """Replace a tab's text (the current tab's, unless another is given)
@@ -3832,12 +3989,13 @@ class Window(Gtk.ApplicationWindow):
 
             # The editing box. GTK 4 sizes a wrapping text box to fit its
             # text by itself, so the whole note always shows.
-            buffer = Gtk.TextBuffer()
+            buffer = GtkSource.Buffer()   # (spell checking needs this kind of buffer)
             buffer.set_text(n["text"])
             buffer.connect("changed", self._on_note_edited, key)
             view = Gtk.TextView(buffer=buffer, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                 left_margin=6, right_margin=6, top_margin=4, bottom_margin=4)
             view.add_css_class("galley-note")
+            add_spell_checking(buffer, view)
             show = Gtk.Button(label="Show in text", has_frame=False,
                               halign=Gtk.Align.END, focus_on_click=False,
                               tooltip_text="Go to where this note is referenced")
@@ -4807,55 +4965,7 @@ class Window(Gtk.ApplicationWindow):
             weight = int(desc.get_weight())
             if weight and weight != 400:
                 face += f"font-weight: {weight}; "
-        self.zoom_css.load_from_string((
-            f".galley-editor {{ {face}font-size: {size:.1f}pt; }}"
-            # The outline and lists: a little smaller than the editor text,
-            # rows close together.
-            f".galley-outline label {{ font-size: {size * 0.9:.1f}pt; }}"
-            ".galley-outline row { min-height: 0; padding: 0; }"
-            ".galley-outline-top { font-weight: bold; }"
-            f".galley-zotero-notice {{ color: {self.note_accent}; }}"
-            f"textview.galley-note {{ font-size: {size * 0.92:.1f}pt; }}"
-            # The Notes view: each note a button, stacked like vertical tabs;
-            # the open one joined to its editing box beneath. Orange accents:
-            # a stripe down each tab's left edge (stronger on the open one,
-            # which is also tinted), carried on down its box.
-            "button.galley-note-tab { padding: 5px 8px; border-radius: 6px; "
-            f"  border-left: 3px solid alpha({self.note_accent}, 0.45); }}"
-            "button.galley-note-tab:checked { border-bottom-left-radius: 0; "
-            f"  border-bottom-right-radius: 0; border-left-color: {self.note_accent}; "
-            f"  background-image: none; background-color: alpha({self.note_accent}, 0.16); }}"
-            f".galley-note-body {{ border: 1px solid alpha({self.note_accent}, 0.45); border-top: none; "
-            f"  border-left: 3px solid {self.note_accent}; "
-            "  border-radius: 0 0 6px 6px; background: @theme_base_color; padding: 2px 0 0; }"
-            "textview.galley-note, textview.galley-note text { background: transparent; }"
-            # The panel's Outline / Citations / Files / Notes buttons: compact.
-            f".galley-switcher button {{ min-height: 0; min-width: 0; padding: 1px 10px; "
-            f"font-size: {size * 0.85:.1f}pt; }}"
-            # The notice that another program changed the file.
-            ".galley-notice { background: alpha(#f5c211, 0.22); padding: 4px 8px; "
-            "  border-bottom: 1px solid alpha(#f5c211, 0.6); }"
-            # The tab row: its (empty) page area takes no space below the tabs.
-            ".galley-tabs > stack { min-height: 0; }"
-            # Tabs shaped like the tabs of manila folders: rounded at the top,
-            # the ones behind slightly shaded, the current one lifted in front.
-            # The colours come from your desktop theme (@theme_...), so they
-            # suit light and dark themes alike.
-            "notebook.galley-tabs > header { border: none; box-shadow: none; "
-            "  background: alpha(@theme_fg_color, 0.035); padding: 5px 8px 0; }"
-            "notebook.galley-tabs > header > tabs > tab { min-height: 0; "
-            "  padding: 3px 8px; margin: 0 2px 0 0; "
-            "  border: 1px solid alpha(@theme_fg_color, 0.14); border-bottom: none; "
-            "  border-radius: 10px 10px 0 0; box-shadow: none; "
-            "  background: alpha(@theme_fg_color, 0.07); color: alpha(@theme_fg_color, 0.7); }"
-            "notebook.galley-tabs > header > tabs > tab:hover { "
-            "  background: alpha(@theme_fg_color, 0.11); }"
-            "notebook.galley-tabs > header > tabs > tab:checked { "
-            "  background: @theme_base_color; color: @theme_fg_color; "
-            "  border-color: alpha(@theme_fg_color, 0.22); }"
-            "notebook.galley-tabs > header > tabs > tab button { min-height: 0; min-width: 0; "
-            "  padding: 0 1px; margin-left: 3px; }"
-        ))
+        self.zoom_css.load_from_string(galley_css(face, size, self.note_accent))
         # The preview is left at its true size. Zooming it to match the editor
         # made text look smeared at in-between sizes, and the preview should
         # show the document as the stylesheet sets it, the same as the PDF.
@@ -5059,83 +5169,24 @@ class Window(Gtk.ApplicationWindow):
 # =============================================================================
 # 9. main(): starts the program
 # =============================================================================
-# One window for everything: when Galley is already running, starting it
-# again (say, by double-clicking a file in Files) hands the files to the
-# running window over a small local "socket" (a private channel between
-# programs on your computer), then quits, so they open as tabs instead of in
-# a second window. Start with --new-window to get a separate window anyway.
-# (The GTK 4 version uses its own socket, so it never hands files to the
-# GTK 3 version. Stage 4 of the port replaces this with Gtk.Application's
-# own one-window handling.)
-SOCKET = Path(GLib.get_user_runtime_dir()) / "galley4.sock"
+class Galley(Gtk.Application):
+    """The application. GTK keeps to one running copy: when Galley is started
+    again (say, by double-clicking a file), the new copy passes its files to
+    the running one, which opens them as tabs and comes to the front, and the
+    new copy quits. Start with --new-window to get a separate window anyway."""
 
+    def __init__(self, new_window=False):
+        """`new_window` makes this copy independent of any other running Galley."""
+        flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE
+        if new_window:
+            flags |= Gio.ApplicationFlags.NON_UNIQUE
+        super().__init__(application_id=APP_ID, flags=flags)
+        self.win = None
 
-def send_to_running(files, css):
-    """Pass files to a Galley that's already running. True if one was there."""
-    try:
-        client = Gio.SocketClient()
-        connection = client.connect(Gio.UnixSocketAddress.new(str(SOCKET)), None)
-        message = json.dumps({"files": files, "css": css}) + "\n"
-        connection.get_output_stream().write_all(message.encode("utf-8"), None)
-        connection.close(None)
-        return True
-    except GLib.Error:
-        return False   # nobody's listening: this Galley will be the one window
-
-
-def listen_for_files(win):
-    """Accept files sent by later launches, and open them in `win`."""
-    try:
-        SOCKET.unlink()   # left over from a Galley that didn't exit cleanly
-    except OSError:
-        pass
-    service = Gio.SocketService()
-    try:
-        service.add_address(Gio.UnixSocketAddress.new(str(SOCKET)), Gio.SocketType.STREAM,
-                            Gio.SocketProtocol.DEFAULT, None)
-    except GLib.Error:
-        return None   # couldn't listen: later launches open their own windows
-
-    def incoming(_service, connection, _source):
-        """A later launch has sent us its files: open them as tabs."""
-        reader = Gio.DataInputStream.new(connection.get_input_stream())
-        line, _length = reader.read_line_utf8(None)
-        connection.close(None)
-        try:
-            request = json.loads(line or "{}")
-        except ValueError:
-            return False
-        if request.get("css"):
-            win.set_css(request["css"])
-        for path in request.get("files", []):
-            win.open_path(path)
-        win.present()   # bring the window forward
-        return False
-
-    service.connect("incoming", incoming)
-    service.start()
-    win.connect("destroy", lambda _w: SOCKET.unlink(missing_ok=True))
-    return service
-
-
-def main():
-    """Start Galley: set its name and icons, open the window, and run until it closes."""
-    args = sys.argv[1:]
-    new_window = "--new-window" in args
-    args = [a for a in args if a != "--new-window"]
-    css = next((a for a in args if a.lower().endswith(".css")), None)
-    files = [str(Path(a).resolve()) for a in args if a != css]
-    css = str(Path(css).resolve()) if css else None
-    if not new_window and send_to_running(files, css):
-        return   # the running Galley has them now
-    # Lets the desktop match the window to galley.desktop (dock icon, etc.).
-    GLib.set_prgname(APP_ID)
-    GLib.set_application_name("Galley")
-
-    def activate(app):
-        """GTK is ready: set up icons and editor themes, and open the window."""
+    def do_startup(self):
+        """GTK is starting: set up the icons and the editor themes."""
+        Gtk.Application.do_startup(self)
         install_icons()
-        Gtk.Window.set_default_icon_name(APP_ID)
         # Also look for editor themes in the usual folders in your home (the
         # GTK 3 version's folder too, so your themes still appear), and in the
         # editor-themes folder beside this program.
@@ -5144,16 +5195,38 @@ def main():
                        data / "gtksourceview-4/styles", Path(__file__).resolve().parent / "editor-themes"):
             add_style_folder(folder)
         install_editor_schemes()
-        win = Window(app, files, css)
-        win.present()
-        if not new_window:
-            win.listener = listen_for_files(win)   # kept, so it keeps listening
 
-    # No application ID yet (see the note above the socket): each Galley is
-    # its own, unrelated application, as in the GTK 3 version.
-    app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
-    app.connect("activate", activate)
-    app.run([sys.argv[0]])
+    def do_command_line(self, command_line):
+        """Galley was started, or started again, with these arguments: files
+        to open, and perhaps a stylesheet. The first start makes the window;
+        later ones add to it."""
+        # Names on the command line are relative to where the command was
+        # typed, which may not be where this running copy started.
+        folder = Path(command_line.get_cwd() or ".")
+        args = command_line.get_arguments()[1:]
+        css = next((a for a in args if a.lower().endswith(".css")), None)
+        files = [str((folder / a).resolve()) for a in args if a != css]
+        css = str((folder / css).resolve()) if css else None
+        if self.win is None:
+            self.win = Window(self, files, css)
+        else:
+            if css:
+                self.win.set_css(css)
+            for path in files:
+                self.win.open_path(path)
+        self.win.present()   # bring the window forward
+        return 0
+
+
+def main():
+    """Start Galley and run until its window closes."""
+    args = sys.argv[1:]
+    new_window = "--new-window" in args
+    sys.argv = [sys.argv[0]] + [a for a in args if a != "--new-window"]
+    GLib.set_prgname(APP_ID)   # the name the desktop matches the window by
+    GLib.set_application_name("Galley")
+    Gtk.Window.set_default_icon_name(ICON_NAME)
+    sys.exit(Galley(new_window).run(sys.argv))
 
 
 if __name__ == "__main__":

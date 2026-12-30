@@ -56,10 +56,10 @@ Galley puts your Markdown on the left and a styled preview on the right. The pre
 
 Galley is tested on Pop!_OS and should work on any recent Debian or Ubuntu system. It needs:
 
-- Python 3 with GTK 3 and WebKitGTK (4.1 or 4.0)
+- Python 3 with GTK 4 (4.14 or newer), GtkSourceView 5 and WebKitGTK 6.0
 - [Python-Markdown](https://python-markdown.github.io/)
 - [WeasyPrint](https://weasyprint.org/), for PDF export
-- Optional: GtkSourceView 4 (highlighting, editor themes, undo, find highlighting), gspell (spell checking) and PyYAML (front matter; a simple fallback is built in)
+- Optional: libspelling (spell checking) and PyYAML (front matter; a simple fallback is built in)
 - Optional, for the Zotero features: [Zotero](https://www.zotero.org/) with the [Better BibTeX](https://retorque.re/zotero-better-bibtex/) plugin
 
 ## Installation
@@ -67,8 +67,8 @@ Galley is tested on Pop!_OS and should work on any recent Debian or Ubuntu syste
 **1. Install the dependencies**
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
-  gir1.2-gtksource-4 gir1.2-gspell-1 hunspell-en-us \
+sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 \
+  gir1.2-gtksource-5 gir1.2-spelling-1 libspelling-1-1 hunspell-en-us \
   python3-markdown python3-yaml weasyprint fonts-ebgaramond
 ```
 
@@ -90,9 +90,11 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
 **3. Add Galley to your app menu**
 
+The launcher file is named after Galley's application ID, `io.github.stockphrase.Galley`, which is how the desktop matches Galley's window to its icon and keeps to a single running copy.
+
 ```bash
 mkdir -p ~/.local/share/applications
-cat > ~/.local/share/applications/galley.desktop <<END
+cat > ~/.local/share/applications/io.github.stockphrase.Galley.desktop <<END
 [Desktop Entry]
 Type=Application
 Name=Galley
@@ -102,7 +104,7 @@ Icon=galley
 Terminal=false
 Categories=Utility;TextEditor;
 MimeType=text/markdown;text/x-markdown;
-StartupWMClass=galley
+StartupWMClass=io.github.stockphrase.Galley
 END
 update-desktop-database ~/.local/share/applications
 ```
@@ -110,10 +112,8 @@ update-desktop-database ~/.local/share/applications
 **4. Open Markdown files with Galley (optional)**
 
 ```bash
-xdg-mime default galley.desktop text/markdown
+xdg-mime default io.github.stockphrase.Galley.desktop text/markdown
 ```
-
-A Flatpak build recipe is in the [`flatpak`](flatpak/) folder, with instructions in its README.
 
 ## Using Galley
 
@@ -132,7 +132,7 @@ If Galley is already open, files you open from a terminal or the Files app join 
 The header bar keeps to the essentials, leaving room to drag the window:
 
 - **File** and **Save** on the left. File has new tab, open, open folder, open recent, save, export PDF or HTML, copy as formatted text, close tab and quit. Save is grayed out when there's nothing to save.
-- Three icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline, Citations, Files and Notes), and the **three bars** open Settings: focus mode, autosave, whether files open in new tabs, text size, editor font, line length, bibliography style, the side panel's position and views, editor theme, stylesheet, and a list of keyboard shortcuts.
+- Icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline, Citations, Files and Notes), the **half-filled circle** changes the window theme, and the **three bars** open Settings (focus mode, autosave, whether files open in new tabs, text size, editor font, line length, bibliography style, the side panel's position and views, editor theme, window theme, stylesheet, and a list of keyboard shortcuts).
 
 The tabs run across the top of the window, above the editor and preview, and a status bar along the bottom shows the word count and the preview's stylesheet. Drag the side panel's edge to resize it. Under Settings → Side Panel you can put the panel on the left instead (its button moves with it), and choose which of its four views it offers.
 
@@ -244,7 +244,7 @@ The half-filled circle in the header bar cycles through them, and **Settings →
 
 The preview uses your stylesheet's screen rules and the PDF its print rules, so `@media print` and `@page` rules control the PDF: paper size, margins, page numbers and page breaks.
 
-**Editor themes** are GtkSourceView 4 style schemes. Copy them into `~/.local/share/gtksourceview-4/styles/` and restart Galley; they appear under Settings → Editor Theme. Most gedit themes work too. The repository includes Ember Light and Dark (Markdown structure in orange), Galley Braun Light and Galley Leaf.
+**Editor themes** are GtkSourceView style schemes. Copy them into `~/.local/share/gtksourceview-5/styles/` (the older `gtksourceview-4/styles/` folder is read too) and restart Galley; they appear under Settings → Editor Theme. Most gedit themes work too. The repository includes Ember Light and Dark (Markdown structure in orange), Galley Braun Light and Galley Leaf.
 
 ## Testing
 
@@ -259,7 +259,7 @@ python3 -m unittest discover test
 - `~~strikethrough~~` isn't supported by the Markdown converter.
 - The editor's highlighting colors YAML front matter as ordinary Markdown.
 - `zotero:` links only work on a computer with your Zotero library, and `collection:` searches don't include subcollections.
-- Galley uses GTK 3 and WebKitGTK 4.1. These remain available on current distributions, but the GNOME 51 Flatpak runtime (supported until about September 2027) is the last to include them, so a move to GTK 4 is planned.
+- Menu items don't show hover hints, and you can't type a name to jump to it in the Files view; GTK 4 offers neither.
 
 ## License
 

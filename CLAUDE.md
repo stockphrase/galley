@@ -32,7 +32,7 @@ Alan is a writer and teacher, not a professional programmer. He uses Galley ever
 - `README.md`: the user documentation. It lists every feature, so it's also the port's checklist.
 - `css/`: preview and PDF stylesheets. `editor-themes/`: GtkSourceView editor themes.
 - `docs/`: the website (`index.html`), the icon and screenshot. `GTK4-PORT.md`, the port plan, is in the top folder.
-- `flatpak/`: a Flatpak recipe, not yet published. It expects editor themes in `themes/`; update it if that changes.
+- `launcher/`: the GTK 4 version's launcher file, `io.github.stockphrase.Galley.desktop` (GTK 4 Galley's application ID is the same name, so the desktop can match the window to it). Alan installs it himself; don't touch `~/.local/share/applications`.
 
 ## Commands
 

@@ -321,8 +321,8 @@ Every assignment is revised at least once, because good documents are made in th
   <ol class="steps">
     <li>
       <h3>Install what Galley needs</h3>
-<pre><code>sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
-  gir1.2-gtksource-4 gir1.2-gspell-1 hunspell-en-us \
+<pre><code>sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 \
+  gir1.2-gtksource-5 gir1.2-spelling-1 libspelling-1-1 hunspell-en-us \
   python3-markdown python3-yaml weasyprint fonts-ebgaramond</code></pre>
     </li>
     <li>
@@ -336,7 +336,7 @@ curl -L -o ~/.local/share/icons/hicolor/scalable/apps/galley.svg \
     <li>
       <h3>Add it to your app menu</h3>
 <pre><code>mkdir -p ~/.local/share/applications
-cat > ~/.local/share/applications/galley.desktop &lt;&lt;EOF
+cat > ~/.local/share/applications/io.github.stockphrase.Galley.desktop &lt;&lt;EOF
 [Desktop Entry]
 Type=Application
 Name=Galley
@@ -346,19 +346,19 @@ Icon=galley
 Terminal=false
 Categories=Utility;TextEditor;
 MimeType=text/markdown;text/x-markdown;
-StartupWMClass=galley
+StartupWMClass=io.github.stockphrase.Galley
 EOF
 update-desktop-database ~/.local/share/applications</code></pre>
     </li>
     <li>
       <h3>Open Markdown files with Galley</h3>
-<pre><code>xdg-mime default galley.desktop text/markdown</code></pre>
+<pre><code>xdg-mime default io.github.stockphrase.Galley.desktop text/markdown</code></pre>
       <p>Galley now appears in your app menu, and double-clicking a <code>.md</code> file opens it.</p>
     </li>
   </ol>
 
   <h3>Stylesheets and editor themes</h3>
-  <p class="measure">Save preview stylesheets anywhere you like, such as <code>~/.local/share/galley/</code>, and choose one under Settings → Stylesheet. Editor themes go in <code>~/.local/share/gtksourceview-4/styles/</code> and appear under Settings → Editor Theme the next time Galley starts.</p>
+  <p class="measure">Save preview stylesheets anywhere you like, such as <code>~/.local/share/galley/</code>, and choose one under Settings → Stylesheet. Editor themes go in <code>~/.local/share/gtksourceview-5/styles/</code> and appear under Settings → Editor Theme the next time Galley starts.</p>
 </section>
 
 <section id="shortcuts">
