@@ -628,15 +628,24 @@ def footnotes_out_of_order(text):
     or a name, counts as out of order: Renumber gives it the right number.
     Out of order is harmless to readers, since the output is numbered by
     position anyway, but it makes the source hard to follow."""
+    found = footnote_order_problem(text)
+    return found[0] if found else None
+
+
+def footnote_order_problem(text):
+    """Like footnotes_out_of_order, but says more: (position, label, expected)
+    for the first reference that breaks the 1, 2, 3… order, where label is
+    what was typed and expected is the number that belonged there. None if
+    all is in order."""
     expected = 1
     for m in FOOTNOTE_REF.finditer(mask_code(text)):
         label = m.group(1)
         if not label.isdigit():
-            return m.start()   # such as 2a, or a name
+            return m.start(), label, expected   # such as 2a, or a name
         if int(label) == expected:
             expected += 1
         elif int(label) > expected or int(label) < 1:
-            return m.start()   # a number used before its turn, or a gap
+            return m.start(), label, expected   # a number used before its turn, or a gap
     return None
 
 
@@ -657,6 +666,13 @@ def add_footnote(text, position, note_text=""):
     lines Markdown needs. Returns (new text, the new footnote's label)."""
     label = next_footnote_label(text)
     text = text[:position] + f"[^{label}]" + text[position:]
+    return insert_note(text, label, note_text), label
+
+
+def insert_note(text, label, note_text=""):
+    """Add the note `[^label]: note_text` where the document keeps its
+    notes (after the others, or at the end), with the blank lines Markdown
+    needs. Returns the new text."""
     lines = text.split("\n")
     n = footnote_definition_line(lines)
     if n >= len(lines):
@@ -672,7 +688,24 @@ def add_footnote(text, position, note_text=""):
         note = lead + f"[^{label}]: {note_text}\n" + ("\n" if lines[n].strip() else "")
         at = sum(len(line) + 1 for line in lines[:n])
         text = text[:at] + note + text[at:]
-    return text, label
+    return text
+
+
+def add_missing_notes(text):
+    """Give every footnote reference that has no note an empty one, kept
+    with the other notes, in the order the references appear. Returns
+    (new text, the labels that got a note)."""
+    masked = mask_code(text)
+    have = {m.group(1) for m in FOOTNOTE_DEF.finditer(masked)}
+    added = []
+    for m in FOOTNOTE_REF.finditer(masked):
+        label = m.group(1)
+        if label not in have:
+            have.add(label)
+            added.append(label)
+    for label in added:
+        text = insert_note(text, label)
+    return text, added
 
 
 def make_new_footnote(text, position):
@@ -822,14 +855,15 @@ def context_snippet(text, position, width=28):
     return ("…" if start > 0 else "") + before + (end.group(0) if end else "")
 
 
-def footnote_problem_text(kind, label):
-    """A problem from footnote_problems, in words."""
-    return {"duplicate": f"[^{label}] has a second note, which won’t show",
-            "missing": f"[^{label}] has no note",
-            "unused": f"The note [^{label}] isn’t referenced, so it won’t show",
-            "order": "The footnotes aren’t numbered 1, 2, 3… in reading order (or one is "
-                     "labelled like 2a, or with a name). Choose this to renumber them "
-                     "(Ctrl+Z undoes)"}[kind]
+def footnote_problem_text(kind, label, expected=None):
+    """A problem from footnote_problems, in plain words. (`label` and
+    `expected` are ignored for kind "order": the message is always the same.)"""
+    if kind == "order":
+        return "Footnotes are out of order. Renumber?"
+    return {"duplicate": f"Footnote {label} has two notes written for it; the second won’t show",
+            "missing": f"Footnote {label} is cited in the text, but its note is missing",
+            "unused": f"The note for footnote {label} isn’t cited anywhere in the text, so it won’t show"
+            }[kind]
 
 
 def renumbered_footnotes(text):
@@ -846,6 +880,7 @@ def footnote_renumbering(text):
     numbered after the rest.
     Returns (new text, {old label: new number}), or (None, {}) if there
     are no footnotes."""
+    text, _added = add_missing_notes(text)   # a reference with no note gets an empty one
     masked = mask_code(text)
     lines, masked_lines = text.split("\n"), masked.split("\n")
 
@@ -1096,7 +1131,12 @@ window.galley-win notebook.galley-tabs > header > tabs > tab:checked {{ backgrou
     color: {t['fg']}; box-shadow: inset 0 2px 0 {t['tabmark']}; }}
 window.galley-win notebook.galley-tabs > header > tabs > tab button {{ background: transparent;
     border-color: transparent; }}
-window.galley-win textview.galley-note text {{ background: {t['page']}; color: {t['fg']}; }}
+window.galley-win textview.galley-note, window.galley-win textview.galley-note text {{
+    background: {t['page']}; color: {t['fg']}; caret-color: {t['fg']}; }}
+window.galley-win textview.galley-note text selection, window.galley-win textview.galley-note selection {{
+    background: {t['sel']}; color: {t['selfg']}; }}
+window.galley-win .galley-note-body button, window.galley-win .galley-note-body button label {{
+    color: {t['fg']}; }}
 window.galley-win .galley-note-body {{ background: {t['page']}; }}
 window.galley-win .galley-notice {{ background: {t['btn']}; color: {t['fg']};
     border-bottom: 1px solid {t['btnline']}; }}
@@ -1271,10 +1311,74 @@ def ask_and_wait(start):
     return answer[0]
 
 
+def _on_spell_right_click(gesture, _n, x, y, view, buffer, adapter):
+    """Right-click in a text box: if the click is on a misspelled word, show
+    a short pop-up of corrections instead of the long menu."""
+    bx, by = view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
+    found, it = view.get_iter_at_location(bx, by)
+    if not found or not it.inside_word():
+        return          # not on a word: let the normal menu open
+    start, end = it.copy(), it.copy()
+    if not start.starts_word():
+        start.backward_word_start()
+    if not end.ends_word():
+        end.forward_word_end()
+    word = buffer.get_text(start, end, False)
+    checker = adapter.get_checker()
+    if not word or checker.check_word(word, -1):
+        return          # spelled correctly: normal menu
+    gesture.set_state(Gtk.EventSequenceState.CLAIMED)   # keep the long menu closed
+    first, last = start.get_offset(), end.get_offset()
+
+    pop = Gtk.Popover(has_arrow=False)
+    pop.set_parent(view)
+    pop.set_pointing_to(Gdk.Rectangle(x=int(x), y=int(y), width=1, height=1))
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    pop.set_child(box)
+
+    def add(label, action, bold=False):
+        """Add one button to the pop-up; it runs `action` and closes it."""
+        b = Gtk.Button(label=label, has_frame=False, halign=Gtk.Align.FILL)
+        b.get_child().set_xalign(0)
+        if bold:
+            b.get_child().add_css_class("heading")
+        b.connect("clicked", lambda _b: (pop.popdown(), action()))
+        box.append(b)
+
+    def replace(text):
+        """Swap the misspelled word for the chosen correction (one undo step)."""
+        buffer.begin_user_action()
+        a, b = buffer.get_iter_at_offset(first), buffer.get_iter_at_offset(last)
+        buffer.delete(a, b)
+        buffer.insert(buffer.get_iter_at_offset(first), text)
+        buffer.end_user_action()
+
+    def remember(call):
+        """Add or ignore the word, then re-check the text."""
+        call(word)
+        adapter.invalidate_all()
+
+    try:
+        corrections = list(checker.list_corrections(word) or [])[:6]
+    except (GLib.Error, TypeError):
+        corrections = []
+    for c in corrections:
+        add(c, lambda c=c: replace(c), bold=True)
+    if not corrections:
+        add("No suggestions", lambda: None)
+        box.get_first_child().set_sensitive(False)
+    box.append(Gtk.Separator())
+    add("Add to Dictionary", lambda: remember(checker.add_word))
+    add("Ignore", lambda: remember(checker.ignore_word))
+    # Remove the pop-up when it closes, so they don't pile up on the text box.
+    pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+    pop.popup()
+
+
 def add_spell_checking(buffer, view, menu=None):
     """Underline misspelled words in `view` (which shows `buffer`, a
-    GtkSource.Buffer), and offer corrections at the top of its right-click
-    menu, above `menu`'s items. Returns the spelling "adapter", or None when
+    GtkSource.Buffer), and offer corrections in a short pop-up when a
+    misspelled word is right-clicked (`menu` is the rest of the right-click menu). Returns the spelling "adapter", or None when
     spell checking isn't available (then `menu` is used on its own)."""
     adapter = None
     if Spelling:
@@ -1286,12 +1390,16 @@ def add_spell_checking(buffer, view, menu=None):
         if menu:
             view.set_extra_menu(menu)
         return None
-    combined = Gio.Menu()
-    combined.append_section(None, adapter.get_menu_model())   # corrections, Add to Dictionary…
+    # The full right-click menu is already long, so the corrections are not
+    # added to it. Instead, right-clicking a misspelled word opens a short
+    # pop-up with just the corrections (see below); anywhere else you get
+    # the usual menu.
     if menu:
-        combined.append_section(None, menu)
-    view.set_extra_menu(combined)
-    view.insert_action_group("spelling", adapter)   # the actions those items run
+        view.set_extra_menu(menu)
+    click = Gtk.GestureClick(button=3)
+    click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    click.connect("pressed", _on_spell_right_click, view, buffer, adapter)
+    view.add_controller(click)
     adapter.set_enabled(True)
     return adapter
 
@@ -1350,6 +1458,9 @@ class Doc:
         self.editor.add_controller(click)
         # Tell the window about this tab's events: text changes and the cursor moving.
         self.buffer.connect("changed", win._on_text_changed)
+        self.note_timer = 0   # see Window.watch_typed_reference
+        self.buffer.connect_after("insert-text", lambda b, _it, text, _n:
+                                  win.watch_typed_reference(self, text))
         self.buffer.connect("modified-changed", lambda _b: win._update_title())
         self.buffer.connect("mark-set", win._on_mark_set)
         self.scroller = Gtk.ScrolledWindow(child=self.editor, vexpand=True)
@@ -1383,8 +1494,7 @@ class Doc:
 
         # Tab: the file name and a close button.
         # Long names are shortened with "…" so tabs stay narrow; hover for the full path.
-        self.label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=TAB_NAME_CHARS,
-                               hexpand=True)
+        self.label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=TAB_NAME_CHARS)
         close = Gtk.Button(label="×", has_frame=False,
                            focus_on_click=False, tooltip_text="Close (Ctrl+W)")
         close.connect("clicked", lambda _b: win.close_tab(self))
@@ -1790,6 +1900,10 @@ class Window(Gtk.ApplicationWindow):
         self.editor_stack.add_child(doc.page)
         n = self.notebook.append_page(doc.tab_page, doc.tab)
         self.notebook.set_tab_reorderable(doc.tab_page, True)   # tabs can be dragged
+        # Each tab is only as wide as its name, not stretched across the window.
+        page = self.notebook.get_page(doc.tab_page)
+        page.set_property("tab-expand", False)
+        page.set_property("tab-fill", False)
         self.notebook.set_current_page(n)
         self._update_tab(doc)
         doc.editor.grab_focus()
@@ -2808,10 +2922,11 @@ class Window(Gtk.ApplicationWindow):
         for label, spots in self.footnote_repeats.items():
             # One fix: the repeat becomes a new footnote, then renumber.
             times = "twice" if len(spots) == 2 else f"{len(spots)} times"
-            entry(f"[^{label}] is used {times}: insert a new footnote and renumber",
+            entry(f"Footnote {label} is cited {times}. Choose this to make each repeat a new footnote and renumber",
                   lambda l=label: self.split_repeat(l))
         if self.footnote_order is not None:
-            entry(footnote_problem_text("order", ""), self.renumber_footnotes)
+            _pos, label, expected = self.footnote_order
+            entry(footnote_problem_text("order", label, expected), self.renumber_footnotes)
         popover.set_parent(button)
         # A popover attached to a widget must be detached when it's closed.
         popover.connect("closed", lambda p: GLib.idle_add(p.unparent))
@@ -3136,7 +3251,7 @@ class Window(Gtk.ApplicationWindow):
         text = self.text()
         self.footnote_problems = footnote_problems(text)
         self.footnote_repeats = footnote_repeats(text)
-        self.footnote_order = footnotes_out_of_order(text)
+        self.footnote_order = footnote_order_problem(text)
         count = (len(self.footnote_problems) + len(self.footnote_repeats)
                  + (1 if self.footnote_order is not None else 0))
         self.footnote_btn.set_label(f"⚠ {count} footnote issue{'s' if count != 1 else ''}")
@@ -3915,9 +4030,8 @@ class Window(Gtk.ApplicationWindow):
             self.notes_status.set_text("Some footnotes need attention: see the warning in "
                                        "the status bar.")
         elif footnotes_out_of_order(text) is not None:
-            self.notes_status.set_text("The numbers aren’t 1, 2, 3… in reading order (or one "
-                                       "is labelled like 2a, or with a name): Renumber puts "
-                                       "them right.")
+            self.notes_status.set_text("The footnotes aren’t numbered 1, 2, 3… in the order "
+                                       "they appear. Renumber Footnotes fixes that.")
         elif not notes:
             self.notes_status.set_text("No footnotes yet. Insert Footnote adds one at the "
                                        "cursor in the text.")
@@ -4638,6 +4752,45 @@ class Window(Gtk.ApplicationWindow):
             self.schedule_render()
             if self.focus_mode:
                 self.update_dimming()
+
+    def watch_typed_reference(self, doc, typed):
+        """When you type the "]" that finishes a footnote reference, wait for a
+        short pause in your typing, then quietly give any reference that has
+        no note an empty one (see add_typed_notes). Only a single typed "]"
+        counts, so opening a file or pasting never changes the text."""
+        if typed != "]" or self.writing_note or not doc.buffer.get_modified():
+            return
+        if doc.note_timer:
+            GLib.source_remove(doc.note_timer)
+        doc.note_timer = GLib.timeout_add(1200, self.add_typed_notes, doc)
+
+    def add_typed_notes(self, doc):
+        """Add empty notes for references typed by hand that have none, as
+        one undo step, keeping the cursor and scroll position where they were."""
+        doc.note_timer = 0
+        if doc is not self.doc or doc.buffer is not self.buffer:
+            return False
+        text = self.text()
+        new_text, added = add_missing_notes(text)
+        if not added:
+            return False
+        buf = self.buffer
+        offset = buf.get_iter_at_mark(buf.get_insert()).get_offset()
+        scroll = doc.scroller.get_vadjustment().get_value()
+        # Text after the first changed spot moves down; the cursor goes with it.
+        common = 0
+        while common < len(text) and text[common] == new_text[common]:
+            common += 1
+        if offset > common:
+            offset += len(new_text) - len(text)
+        buf.begin_user_action()
+        self.replace_all_text(buf, new_text)
+        buf.end_user_action()
+        doc.nowrap_blocks = None
+        buf.place_cursor(buf.get_iter_at_offset(min(offset, buf.get_char_count())))
+        GLib.idle_add(lambda: doc.scroller.get_vadjustment().set_value(scroll) or False)
+        self.update_notes()
+        return False
 
     PAUSE_MS = 120      # update this long after you stop typing...
     MAX_WAIT_MS = 400   # ...but never wait longer than this while you type

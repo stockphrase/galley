@@ -311,3 +311,43 @@ class Footnotes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(IS_GTK4, "these tests are for the GTK 4 version")
+class FootnoteMessageTests(unittest.TestCase):
+    """The footnote warnings say which footnote is wrong, in plain words."""
+
+    def test_order_message_is_short(self):
+        self.assertIsNotNone(galley.footnote_order_problem("A[^1] B[^2] C[^7] D[^3]"))
+        self.assertEqual(galley.footnote_problem_text("order", "7", 3),
+                         "Footnotes are out of order. Renumber?")
+
+    def test_in_order_gives_none(self):
+        self.assertIsNone(galley.footnote_order_problem("A[^1] B[^2] C[^2]"))
+
+
+@unittest.skipUnless(IS_GTK4, "these tests are for the GTK 4 version")
+class MissingNoteTests(unittest.TestCase):
+    """A reference typed by hand gets an empty note with the others."""
+
+    def test_missing_note_is_added_with_the_others(self):
+        text = "A[^1] B[^2] C[^3]\n\n[^1]: one\n\n[^2]: two\n"
+        new, added = galley.add_missing_notes(text)
+        self.assertEqual(added, ["3"])
+        self.assertIn("[^2]: two\n[^3]: \n", new)
+        self.assertEqual(galley.footnote_problems(new), [])
+
+    def test_nothing_added_when_all_have_notes(self):
+        text = "A[^1]\n\n[^1]: one\n"
+        self.assertEqual(galley.add_missing_notes(text), (text, []))
+
+    def test_code_is_left_alone(self):
+        text = "Use `[^9]` to cite.\n"
+        self.assertEqual(galley.add_missing_notes(text), (text, []))
+
+    def test_renumber_makes_the_missing_note(self):
+        text = "A[^1] B[^2] C[^7] D[^3]\n\n[^1]: a\n\n[^2]: b\n\n[^3]: c"
+        new = galley.renumbered_footnotes(text)
+        self.assertIn("[^3]: \n", new)
+        self.assertIn("[^4]: c", new)
+        self.assertEqual(galley.footnote_problems(new), [])
