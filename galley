@@ -1150,7 +1150,11 @@ window.galley-win button.galley-note-tab:checked {{ border-left-color: {t['accen
     border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
 window.galley-win .galley-note-body {{ border: 1px solid alpha({t['accent']}, 0.45); border-top: none;
     border-left: 3px solid {t['accent']}; }}
-/* Menus and drop-downs (popovers). */
+/* Menus and drop-downs (popovers). The popover's outer frame also has the
+   "background" class, so the window-colour rule above would fill it with a
+   solid box around the menu; keep the frame see-through. */
+window.galley-win popover, window.galley-win popover.background {{
+    background: transparent; background-color: transparent; box-shadow: none; }}
 window.galley-win popover > contents, window.galley-win popover.background > contents {{
     background-color: {t['btn']}; color: {t['fg']}; border: 1px solid {t['line']}; }}
 window.galley-win popover label, window.galley-win popover modelbutton {{ color: {t['fg']}; }}
