@@ -115,6 +115,25 @@ update-desktop-database ~/.local/share/applications
 xdg-mime default io.github.stockphrase.Galley.desktop text/markdown
 ```
 
+On COSMIC this isn't always enough, because COSMIC keeps its own list of default applications. If Markdown files still open in another program, set Galley in COSMIC Settings → Default Applications, or right-click a file and choose Open With.
+
+### Upgrading from the GTK 3 version
+
+Your settings (`~/.config/galley/settings.json`) and documents are not touched, and the new version reads the same settings file.
+
+1. Install the packages in step 1 above (the GTK 4 ones are installed alongside the GTK 3 ones, so nothing is removed).
+2. Update the code (`git pull`), keep a copy of the old program in case you want to go back, and install the new one:
+
+   ```bash
+   cp ~/.local/bin/galley ~/.local/bin/galley-gtk3
+   install -m 755 galley ~/.local/bin/galley
+   ```
+
+   To go back to the old version, run `galley-gtk3`.
+3. Replace the launcher. The new one has a different name, so remove the old file if there is one (the old name was `galley.desktop`; `ls ~/.local/share/applications | grep -i galley` shows what you have), then create the new one as in step 3 above.
+4. If Galley was pinned to your dock, unpin it and pin it again from the running window, since the pin remembers the old launcher's name.
+5. Check the default application for Markdown files, as described above.
+
 ## Using Galley
 
 Start Galley from your app menu, double-click a `.md` file, or run it from a terminal:
