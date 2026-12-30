@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="galley-nord" name="Galley Nord" version="1.0">
+  <author>Galley</author>
+  <description>The Nord palette: Polar Night, Frost and Aurora</description>
+  <color name="night0" value="#2e3440"/> <color name="night1" value="#3b4252"/>
+  <color name="night2" value="#434c5e"/> <color name="night3" value="#4c566a"/>
+  <color name="snow0" value="#d8dee9"/>  <color name="snow2" value="#eceff4"/>
+  <color name="frost0" value="#8fbcbb"/> <color name="frost1" value="#88c0d0"/>
+  <color name="frost2" value="#81a1c1"/> <color name="frost3" value="#5e81ac"/>
+  <color name="red" value="#bf616a"/>    <color name="orange" value="#d08770"/>
+  <color name="yellow" value="#ebcb8b"/> <color name="green" value="#a3be8c"/>
+  <color name="purple" value="#b48ead"/> <color name="comment" value="#616e88"/>
+  <style name="text" foreground="snow0" background="night0"/>
+  <style name="selection" foreground="snow2" background="night2"/>
+  <style name="cursor" foreground="snow0"/>
+  <style name="current-line" background="night1"/>
+  <style name="line-numbers" foreground="night3" background="night0"/>
+  <style name="right-margin" foreground="night3" background="night1"/>
+  <style name="bracket-match" foreground="snow2" background="night3" bold="true"/>
+  <style name="search-match" foreground="night0" background="yellow"/>
+  <style name="def:heading" foreground="frost1" bold="true"/>
+  <style name="def:emphasis" foreground="purple" italic="true"/>
+  <style name="def:strong-emphasis" foreground="snow2" bold="true"/>
+  <style name="def:inline-code" foreground="green" background="night1"/>
+  <style name="def:preformatted-section" foreground="green"/>
+  <style name="def:list-marker" foreground="frost2" bold="true"/>
+  <style name="def:link-text" foreground="frost0"/>
+  <style name="def:link-symbol" foreground="comment"/>
+  <style name="def:link-destination" foreground="comment" italic="true"/>
+  <style name="def:url" foreground="frost0" underline="single"/>
+  <style name="def:thematic-break" foreground="orange" bold="true"/>
+  <style name="def:comment" foreground="comment" italic="true"/>
+  <style name="def:shebang" foreground="comment" bold="true"/>
+  <style name="def:constant" foreground="purple"/>
+  <style name="def:special-char" foreground="yellow"/>
+  <style name="def:identifier" foreground="frost1"/>
+  <style name="def:statement" foreground="frost2" bold="true"/>
+  <style name="def:type" foreground="frost0"/>
+  <style name="def:preprocessor" foreground="frost3"/>
+  <style name="def:error" foreground="red" bold="true"/>
+  <style name="def:note" foreground="orange" bold="true"/>
+</style-scheme>

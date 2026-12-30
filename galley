@@ -365,6 +365,12 @@ CITE_OPERATORS = [
     ("type:", "Books, articles, chapters…"),
     ("anywhere:", "Search everything, including notes and PDF text"),
 ]
+# What to type after the options that take your own words, shown as a hint
+# in the drop-down until you start typing.
+CITE_HINTS = {"author": "Type part of an author’s name",
+              "title": "Type words from the title",
+              "anywhere": "Type words to find anywhere, notes and PDF text included"}
+ZOTERO_CLOSED = "Zotero isn’t open. Start Zotero, then search again."
 # Friendly names for type:, and Zotero's names for them.
 ITEM_TYPES = {
     "book": "book", "chapter": "bookSection", "article": "journalArticle",
@@ -373,7 +379,8 @@ ITEM_TYPES = {
     "blog": "blogPost", "film": "film", "podcast": "podcast", "interview": "interview",
     "letter": "letter", "manuscript": "manuscript", "document": "document",
 }
-CITE_TOKEN = re.compile(r'(\w+):"([^"]*)"?|(\w+):(\S*)|#"([^"]+)"|#(\S+)|(\S+)')
+# An option may have spaces after its colon, as in "tag: rhetoric".
+CITE_TOKEN = re.compile(r'(\w+):\s*"([^"]*)"?|(\w+):\s*(\S*)|#"([^"]+)"|#(\S+)|(\S+)')
 
 
 def parse_cite_query(text):
@@ -429,6 +436,10 @@ ICONS = {
     "galley-sidebar-symbolic":
         '<path fill-rule="evenodd" d="M2.5 2h11A1.5 1.5 0 0 1 15 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-11'
         'A1.5 1.5 0 0 1 1 12.5v-9A1.5 1.5 0 0 1 2.5 2zM2.5 3.5v9H10v-9z"/>',
+    # The same window with its sidebar on the left.
+    "galley-sidebar-left-symbolic":
+        '<path fill-rule="evenodd" d="M2.5 2h11A1.5 1.5 0 0 1 15 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-11'
+        'A1.5 1.5 0 0 1 1 12.5v-9A1.5 1.5 0 0 1 2.5 2zM6 3.5v9h7.5v-9z"/>',
     # An eye: preview.
     "galley-preview-symbolic":
         '<path fill-rule="evenodd" d="M8 3C4.4 3 1.7 5.6 1 8c.7 2.4 3.4 5 7 5s6.3-2.6 7-5'
@@ -438,6 +449,9 @@ ICONS = {
     "galley-menu-symbolic":
         '<rect x="2" y="3" width="12" height="2" rx="1"/><rect x="2" y="7" width="12" height="2" rx="1"/>'
         '<rect x="2" y="11" width="12" height="2" rx="1"/>',
+    # A circle, half filled: the window theme.
+    "galley-theme-symbolic":
+        '<path fill-rule="evenodd" d="M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zm0 1.5v10a5 5 0 0 0 0-10z"/>',
     # A folder, for the Files view.
     "galley-folder-symbolic":
         '<path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.5H13A1.5 1.5 0 0 1 14.5 5v7.5A1.5 1.5 0 0 1 13 14H3'
@@ -477,6 +491,15 @@ def install_icons():
             ICON_FILES[name] = path
     except OSError:
         ICON_FILES.clear()   # no icons: the buttons fall back to their text labels
+
+
+def shrinking_button(label, tooltip, kind=None, **props):
+    """A button whose label shortens itself with "…" when there isn't room
+    for all of it, so the button never stops the side panel getting
+    narrower. The tooltip keeps the full wording."""
+    button = (kind or Gtk.Button)(tooltip_text=tooltip, **props)
+    button.add(Gtk.Label(label=label, ellipsize=Pango.EllipsizeMode.END))
+    return button
 
 
 def icon_button(kind, icon, label, tooltip):
@@ -564,12 +587,17 @@ FOOTNOTE_REF = re.compile(r"\[\^([^\]\s]+)\](?!:)")
 FOOTNOTE_DEF = re.compile(r"^\[\^([^\]\s]+)\]:", re.MULTILINE)
 
 
+# Galley's footnotes are numbered 1, 2, 3… in reading order, and nothing
+# else. Any other label, such as [^2a] or a name like [^orwell], is one
+# that Renumber Footnotes turns into the right number.
+
 def next_footnote_label(text):
     """The next footnote number to use: one more than the highest number
-    already used, so [^1] and [^2] lead to "3". Labels that aren't numbers,
-    such as [^quintilian], are left alone."""
-    numbers = [int(label) for label in FOOTNOTE_REF.findall(text) + FOOTNOTE_DEF.findall(text)
-               if label.isdigit()]
+    already used, so [^1] and [^2] lead to "3" (a [^2a] counts as 2; a name
+    counts as nothing, and gets its number when you renumber)."""
+    numbers = [int(re.match(r"\d+", label).group())
+               for label in FOOTNOTE_REF.findall(text) + FOOTNOTE_DEF.findall(text)
+               if label[:1].isdigit()]
     return str(max(numbers, default=0) + 1)
 
 
@@ -621,10 +649,591 @@ def list_folder(folder):
             [(e.name, e.path, False) for e in sorted(files, key=by_name)])
 
 
+def mask_code(text):
+    """A copy of `text` with front matter, code blocks and `inline code`
+    blanked out with spaces (keeping every line break, so positions still
+    match). Footnote checks use it, so a [^1] written inside code, as an
+    example, isn't mistaken for a real footnote."""
+    chars = list(text)
+
+    def blank(start, end):
+        """Turn characters start..end into spaces (line breaks stay)."""
+        for i in range(start, end):
+            if chars[i] != "\n":
+                chars[i] = " "
+
+    front = FRONT_MATTER.match(text)
+    if front:
+        blank(0, front.end())
+    pos, fence = 0, None
+    for line in text.split("\n"):
+        stripped = line.lstrip()
+        marker = stripped[:3] if stripped[:3] in ("```", "~~~") else None
+        if fence or marker:
+            blank(pos, pos + len(line))
+        if marker:
+            fence = None if fence == marker else (fence or marker)
+        pos += len(line) + 1
+    masked = "".join(chars)
+    for m in re.finditer(r"(`+)[^\n]+?\1", masked):
+        blank(m.start(), m.end())
+    return "".join(chars)
+
+
+def footnote_problems(text):
+    """Mistakes in a document's footnotes, as (kind, label, position) in the
+    order they occur. kind is "duplicate" (a second note with the same
+    label, which won't show), "missing" (a reference with no note, which
+    shows as plain text) or "unused" (a note nothing refers to, which won't
+    show)."""
+    masked = mask_code(text)
+    refs = [(m.group(1), m.start()) for m in FOOTNOTE_REF.finditer(masked)]
+    notes = [(m.group(1), m.start()) for m in FOOTNOTE_DEF.finditer(masked)]
+    referenced = {label for label, _pos in refs}
+    noted, problems = set(), []
+    for label, pos in notes:
+        if label in noted:
+            problems.append(("duplicate", label, pos))
+        elif label not in referenced:
+            problems.append(("unused", label, pos))
+        noted.add(label)
+    reported = set()
+    for label, pos in refs:
+        if label not in noted and label not in reported:
+            problems.append(("missing", label, pos))
+            reported.add(label)
+    return sorted(problems, key=lambda p: p[2])
+
+
+def footnotes_out_of_order(text):
+    """Where the numbered footnotes first go out of order, or None if
+    they're in order. In order means the references, read from the top,
+    first use 1, then 2, then 3 and so on with no gaps (using a number
+    again later is fine). Any label that isn't a plain number, such as 2a
+    or a name, counts as out of order: Renumber gives it the right number.
+    Out of order is harmless to readers, since the output is numbered by
+    position anyway, but it makes the source hard to follow."""
+    expected = 1
+    for m in FOOTNOTE_REF.finditer(mask_code(text)):
+        label = m.group(1)
+        if not label.isdigit():
+            return m.start()   # such as 2a, or a name
+        if int(label) == expected:
+            expected += 1
+        elif int(label) > expected or int(label) < 1:
+            return m.start()   # a number used before its turn, or a gap
+    return None
+
+
+def footnote_repeats(text):
+    """Footnote numbers used more than once in the text, as {label:
+    [positions]}. Markdown would let the places share one note, but no
+    note-based citation style works that way: each reference gets its own
+    note. So a repeat is a slip, such as typing [^4] meaning a new footnote."""
+    found = {}
+    for m in FOOTNOTE_REF.finditer(mask_code(text)):
+        found.setdefault(m.group(1), []).append(m.start())
+    return {label: spots for label, spots in found.items() if len(spots) > 1}
+
+
+def add_footnote(text, position, note_text=""):
+    """Add a new footnote: the next free number at `position`, and its note
+    (starting with `note_text`) where the notes are kept, with the blank
+    lines Markdown needs. Returns (new text, the new footnote's label)."""
+    label = next_footnote_label(text)
+    text = text[:position] + f"[^{label}]" + text[position:]
+    lines = text.split("\n")
+    n = footnote_definition_line(lines)
+    if n >= len(lines):
+        # At the very end. If the text ends with a line break, the last
+        # "line" is empty, and the one to look at is the line before it.
+        ends_with_break = lines[-1] == ""
+        above = lines[-2] if ends_with_break and len(lines) > 1 else lines[-1]
+        lead = "" if (not above.strip() or FOOTNOTE_DEF.match(above)) else "\n"
+        text += ("" if ends_with_break else "\n") + lead + f"[^{label}]: {note_text}"
+    else:
+        above = lines[n - 1] if n > 0 else ""
+        lead = "" if (not above.strip() or FOOTNOTE_DEF.match(above)) else "\n"
+        note = lead + f"[^{label}]: {note_text}\n" + ("\n" if lines[n].strip() else "")
+        at = sum(len(line) + 1 for line in lines[:n])
+        text = text[:at] + note + text[at:]
+    return text, label
+
+
+def make_new_footnote(text, position):
+    """Turn the footnote reference at `position` (such as a second [^4])
+    into a footnote of its own, with an empty note. Returns (new text, the
+    new footnote's label), or None if there's no reference there."""
+    m = FOOTNOTE_REF.match(text, position)
+    if not m:
+        return None
+    return add_footnote(text[:m.start()] + text[m.end():], m.start())
+
+
+def split_repeated_footnote(text, label):
+    """Give each repeat of footnote number `label` a footnote of its own.
+
+    The original is the place where the number belongs in the sequence: the
+    numbered reference just before it is label - 1 (or there's none before
+    it, for 1). The others become new footnotes, each with an empty note.
+    If every place fits the sequence (as in 3, 4, 4, 5), the first is the
+    original. Renumber afterwards to put everything in reading order.
+    Returns (new text, the first new footnote's label), or None if
+    `label` isn't repeated."""
+    spots = footnote_repeats(text).get(label)
+    if not spots:
+        return None
+    masked = mask_code(text)
+
+    def fits(pos):
+        """Is the numbered reference before `pos` (another number) the one
+        that should come just before `label`?"""
+        if not label.isdigit():
+            return False   # 2a and the like have no place in the sequence
+        before = [int(m.group(1)) for m in FOOTNOTE_REF.finditer(masked, 0, pos)
+                  if m.group(1).isdigit() and m.group(1) != label]
+        return (before[-1] if before else 0) == int(label) - 1
+    original = next((pos for pos in spots if fits(pos)), spots[0])
+    first_new = None
+    # Work from the last place backwards, so earlier positions stay correct.
+    for pos in sorted((p for p in spots if p != original), reverse=True):
+        text, new_label = make_new_footnote(text, pos)
+        first_new = new_label   # the earliest one made, since we go backwards
+    return text, first_new
+
+
+def note_blocks(text):
+    """Every note written in the text, in the order written, as
+    (label, start, end): start..end is the note's own text, after "[^3]: ",
+    including any indented lines that continue it. Notes inside code are
+    ignored."""
+    masked = mask_code(text)
+    lines, masked_lines = text.split("\n"), masked.split("\n")
+    line_starts, total = [], 0
+    for line in lines:
+        line_starts.append(total)
+        total += len(line) + 1
+    blocks, n = [], 0
+    while n < len(lines):
+        m = FOOTNOTE_DEF.match(masked_lines[n])
+        if not m:
+            n += 1
+            continue
+        # The note continues on indented lines, even across a blank line.
+        end = n + 1
+        while end < len(lines):
+            if lines[end].startswith(("    ", "\t")):
+                end += 1
+            elif not lines[end].strip() and end + 1 < len(lines) \
+                    and lines[end + 1].startswith(("    ", "\t")):
+                end += 1
+            else:
+                break
+        last = end - 1
+        while last > n and not lines[last].strip():
+            last -= 1   # trailing blank lines aren't part of the note
+        start = line_starts[n] + m.end()
+        if lines[n][m.end():m.end() + 1] == " ":
+            start += 1   # the space after the colon isn't part of the note
+        blocks.append((m.group(1), start, line_starts[last] + len(lines[last])))
+        n = end
+    return blocks
+
+
+def note_display_text(raw):
+    """A note's text as it appears in the Notes view: continuation lines
+    without the four-space indent Markdown needs."""
+    first, *rest = raw.split("\n")
+    return "\n".join([first] + [line[4:] if line.startswith("    ")
+                                else line[1:] if line.startswith("\t") else line
+                                for line in rest])
+
+
+def note_source_text(display):
+    """The reverse: a note typed in the Notes view, ready to go back into
+    the Markdown, with later lines indented so they stay part of the note."""
+    first, *rest = display.split("\n")
+    return "\n".join([first] + [("    " + line) if line.strip() else "" for line in rest])
+
+
+def footnote_notes(text):
+    """The notes for the Notes view, in reading order (the order their
+    references first appear; unreferenced notes last). Each is a dict:
+    label, occurrence (0 for the first note with that label, 1 for a
+    duplicate…), start, end, text (as shown) and ref (where it's first
+    referenced, or None)."""
+    first_ref = {}
+    for m in FOOTNOTE_REF.finditer(mask_code(text)):
+        first_ref.setdefault(m.group(1), m.start())
+    notes, seen = [], {}
+    for label, start, end in note_blocks(text):
+        occurrence = seen.get(label, 0)
+        seen[label] = occurrence + 1
+        notes.append({"label": label, "occurrence": occurrence, "start": start, "end": end,
+                      "text": note_display_text(text[start:end]),
+                      "ref": first_ref.get(label) if occurrence == 0 else None})
+    big = len(text) + 1
+    return sorted(notes, key=lambda n: (n["ref"] if n["ref"] is not None else big, n["start"]))
+
+
+def note_replacement(text, label, occurrence, display):
+    """How to put a note edited in the Notes view back into the text:
+    (start, end, new text), or None if that note is no longer there."""
+    matching = [(start, end) for lab, start, end in note_blocks(text) if lab == label]
+    if occurrence >= len(matching):
+        return None
+    start, end = matching[occurrence]
+    new = note_source_text(display)
+    if new and text[start - 1:start] == ":":
+        new = " " + new   # "[^3]:" had no space after the colon
+    return start, end, new
+
+
+def note_end(text, label):
+    """Where the note for footnote `label` ends (the end of its first line),
+    or None if it has no note."""
+    m = re.search(r"^\[\^%s\]:[^\n]*" % re.escape(label), text, re.MULTILINE)
+    return m.end() if m else None
+
+
+def context_snippet(text, position, width=28):
+    """A few words of text leading up to `position`, on one line, for
+    telling places apart in a menu: "…most sentences improve[^4]"."""
+    start = max(0, position - width)
+    before = text[start:position].replace("\n", " ")
+    if start > 0 and " " in before:
+        before = before[before.index(" ") + 1:]   # start at a whole word
+    end = FOOTNOTE_REF.match(text, position)
+    return ("…" if start > 0 else "") + before + (end.group(0) if end else "")
+
+
+def footnote_problem_text(kind, label):
+    """A problem from footnote_problems, in words."""
+    return {"duplicate": f"[^{label}] has a second note, which won’t show",
+            "missing": f"[^{label}] has no note",
+            "unused": f"The note [^{label}] isn’t referenced, so it won’t show",
+            "order": "The footnotes aren’t numbered 1, 2, 3… in reading order (or one is "
+                     "labelled like 2a, or with a name). Choose this to renumber them "
+                     "(Ctrl+Z undoes)"}[kind]
+
+
+def renumbered_footnotes(text):
+    """The text with its footnotes renumbered (see footnote_renumbering),
+    or None if there are no numbered footnotes."""
+    return footnote_renumbering(text)[0]
+
+
+def footnote_renumbering(text):
+    """Number the document's numbered footnotes 1, 2, 3… in the order
+    they're first referenced, and put their notes in that order too, where
+    the first note was. Every label becomes a plain number, including ones
+    like 2a and names like [^orwell]. Notes nothing refers to are kept,
+    numbered after the rest.
+    Returns (new text, {old label: new number}), or (None, {}) if there
+    are no footnotes."""
+    masked = mask_code(text)
+    lines, masked_lines = text.split("\n"), masked.split("\n")
+
+    # 1. The new numbers, in order of each label's first reference.
+    order = []
+    for m in FOOTNOTE_REF.finditer(masked):
+        if m.group(1) not in order:
+            order.append(m.group(1))
+    for m in FOOTNOTE_DEF.finditer(masked):   # unreferenced notes go last
+        if m.group(1) not in order:
+            order.append(m.group(1))
+    if not order:
+        return None, {}
+    new = {old: str(n) for n, old in enumerate(order, 1)}
+
+    # 2. Find each note: its first line and any indented lines continuing
+    #    it (a blank line followed by more indented text is still the note).
+    blocks, n = [], 0
+    while n < len(lines):
+        m = FOOTNOTE_DEF.match(masked_lines[n])
+        if not m:
+            n += 1
+            continue
+        end = n + 1
+        while end < len(lines):
+            line = lines[end]
+            if line.startswith(("    ", "\t")):
+                end += 1
+            elif not line.strip() and end + 1 < len(lines) \
+                    and lines[end + 1].startswith(("    ", "\t")):
+                end += 1
+            else:
+                break
+        blocks.append((n, end, m.group(1)))
+        n = end
+
+    # 3. Relabel every reference and note, working on the masked copy's
+    #    positions so code is left alone. Done from the end backwards, so
+    #    earlier positions stay correct as labels change length.
+    relabelled = text
+    spans = [(m.start(1), m.end(1), m.group(1))
+             for pattern in (FOOTNOTE_REF, FOOTNOTE_DEF) for m in pattern.finditer(masked)]
+    for start, end, label in sorted(spans, reverse=True):
+        if label in new:
+            relabelled = relabelled[:start] + new[label] + relabelled[end:]
+    lines = relabelled.split("\n")
+
+    # 4. Gather the notes in the order of their new numbers, and put them
+    #    back where the first one was.
+    if blocks:
+        def sort_key(block):
+            """Notes in the order of their new numbers."""
+            label = block[2]
+            return (0, int(new[label])) if label in new else (1, block[0])
+        note_lines = []
+        for start, end, _label in sorted(blocks, key=sort_key):
+            note = lines[start:end]
+            while note and not note[-1].strip():
+                note.pop()
+            if note_lines and (len(note) > 1 or note_lines[-1].startswith(("    ", "\t"))):
+                note_lines.append("")   # a blank line between notes of several lines
+            note_lines += note
+        taken = set()
+        for start, end, _label in blocks:
+            taken.update(range(start, end))
+            # Blank lines between two notes go too; the notes are rejoined below.
+            after = end
+            while after < len(lines) and not lines[after].strip():
+                after += 1
+            if any(b[0] == after for b in blocks):
+                taken.update(range(end, after))
+        first = blocks[0][0]
+        kept = [line for i, line in enumerate(lines) if i not in taken]
+        insert_at = sum(1 for i in range(first) if i not in taken)
+        lines = kept[:insert_at] + note_lines + kept[insert_at:]
+    return "\n".join(lines), new
+
+
 def markdown_text(source):
     """Rough visible text of a piece of Markdown, for counting a selection."""
     source = re.sub(r"\]\([^)]*\)", " ", source)            # link and image URLs
     return re.sub(r"[*_`#>|\[\]~]", " ", source)
+
+
+# =============================================================================
+# 6b. Window themes
+# =============================================================================
+# Each window theme colours Galley's own window (header bar, tabs, side
+# panel, status bar, buttons), tells GTK to use the light or dark variant of
+# your desktop theme for menus and dialogs, and has a partner editor theme.
+# "system" means no theme of Galley's own: everything follows your desktop.
+WINDOW_THEMES = {
+    "al-dark": dict(name="Al Dark", dark=True, scheme="al-dark",
+                    win="#3f3b39", head="#353230", headfg="#f6f6f6", dim="#b9b1aa", line="#57524e",
+                    btn="#4c4845", btnline="#5e5955", btnfg="#f6f6f6",
+                    btnon="#5f5a56", btnonline="#6b6560", btnonfg="#f6f6f6",
+                    fg="#f6f6f6", tabrow="#353230", tabbg="#45413e", tabfg="#b9b1aa",
+                    panel="#383533", page="#3f3b39", entry="#4c4845",
+                    sel="#1f6d77", selfg="#f6f6f6", accent="#faa41a", tabmark="#faa41a"),
+    "meadow": dict(name="Meadow", dark=False, scheme="galley-meadow",
+                   win="#f5f6ef", head="#e6eadc", headfg="#344e41", dim="#6c7a69", line="#cdd5bd",
+                   btn="#fafbf5", btnline="#bfc9ab", btnfg="#344e41",
+                   btnon="#dbe2cb", btnonline="#aeb99a", btnonfg="#344e41",
+                   fg="#344e41", tabrow="#e1e6d5", tabbg="#ebeee2", tabfg="#5e6d5f",
+                   panel="#edf0e5", page="#fbfcf7", entry="#fbfcf7",
+                   sel="#588157", selfg="#ffffff", accent="#f07032", tabmark="#f07032"),
+    "nord": dict(name="Nord", dark=True, scheme="galley-nord",
+                 win="#2e3440", head="#3b4252", headfg="#eceff4", dim="#9aa5b8", line="#2a2f3a",
+                 btn="#434c5e", btnline="#4c566a", btnfg="#e5e9f0",
+                 btnon="#88c0d0", btnonline="#88c0d0", btnonfg="#2e3440",
+                 fg="#e5e9f0", tabrow="#3b4252", tabbg="#434c5e", tabfg="#b6c0d0",
+                 panel="#3b4252", page="#2e3440", entry="#2e3440",
+                 sel="#4c6a92", selfg="#eceff4", accent="#d08770", tabmark="#88c0d0"),
+}
+THEME_CYCLE = ["al-dark", "meadow", "nord"]   # the order the header button goes through
+
+
+def window_theme_css(t):
+    """The style rules for one window theme. They override the desktop theme
+    inside Galley's window (the "galley-win" class) and in its menus and
+    drop-downs, which GTK draws as separate small windows."""
+    return f"""
+window.galley-win, window.galley-win .background {{ background-color: {t['win']}; color: {t['fg']}; }}
+window.galley-win headerbar {{ background: {t['head']}; color: {t['headfg']};
+    border-bottom: 1px solid {t['line']}; box-shadow: none; }}
+window.galley-win headerbar .title {{ color: {t['headfg']}; }}
+window.galley-win headerbar .subtitle {{ color: {t['dim']}; }}
+window.galley-win headerbar menubar, window.galley-win headerbar menubar > menuitem {{
+    background: transparent; color: {t['headfg']}; box-shadow: none; }}
+window.galley-win headerbar menubar > menuitem:hover {{ background: {t['btnon']}; color: {t['btnonfg']}; }}
+window.galley-win button {{ background-image: none; background-color: {t['btn']}; color: {t['btnfg']};
+    border: 1px solid {t['btnline']}; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }}
+window.galley-win button:hover {{ background-color: mix({t['btn']}, {t['btnfg']}, 0.08); }}
+window.galley-win button:checked, window.galley-win button:active {{
+    background-color: {t['btnon']}; color: {t['btnonfg']}; border-color: {t['btnonline']}; }}
+window.galley-win button:disabled {{ color: alpha({t['btnfg']}, 0.45); }}
+window.galley-win entry {{ background: {t['entry']}; color: {t['fg']}; border: 1px solid {t['btnline']};
+    box-shadow: none; }}
+window.galley-win entry:focus {{ border-color: {t['accent']}; }}
+window.galley-win .dim-label {{ color: {t['dim']}; opacity: 1; }}
+window.galley-win paned > separator {{ background: {t['line']}; }}
+window.galley-win searchbar, window.galley-win searchbar > revealer > box {{
+    background: {t['head']}; border-color: {t['line']}; }}
+window.galley-win .galley-status {{ background: {t['head']}; color: {t['dim']}; }}
+window.galley-win .galley-panel, window.galley-win .galley-panel scrolledwindow,
+window.galley-win .galley-panel viewport, window.galley-win .galley-panel list,
+window.galley-win .galley-panel row, window.galley-win .galley-panel treeview.view {{
+    background-color: {t['panel']}; color: {t['fg']}; }}
+window.galley-win .galley-panel row:hover {{ background-color: mix({t['panel']}, {t['fg']}, 0.06); }}
+window.galley-win .galley-panel row:selected, window.galley-win .galley-panel treeview.view:selected {{
+    background-color: {t['sel']}; color: {t['selfg']}; }}
+window.galley-win notebook.galley-tabs > header {{ background: {t['tabrow']}; }}
+window.galley-win notebook.galley-tabs > header > tabs > tab {{ background: {t['tabbg']};
+    color: {t['tabfg']}; border-color: {t['line']}; }}
+window.galley-win notebook.galley-tabs > header > tabs > tab:checked {{ background: {t['page']};
+    color: {t['fg']}; box-shadow: inset 0 2px 0 {t['tabmark']}; }}
+window.galley-win notebook.galley-tabs > header > tabs > tab button {{ background: transparent;
+    border-color: transparent; }}
+window.galley-win textview.galley-note text {{ background: {t['page']}; color: {t['fg']}; }}
+window.galley-win .galley-note-body {{ background: {t['page']}; }}
+window.galley-win infobar {{ background: {t['btn']}; color: {t['fg']}; }}
+window.galley-win button.flat, window.galley-win headerbar button.titlebutton {{
+    background: transparent; border-color: transparent; }}
+window.galley-win button.flat:hover, window.galley-win headerbar button.titlebutton:hover {{
+    background: mix({t['head']}, {t['fg']}, 0.1); }}
+window.galley-win button.galley-note-tab {{ border-left: 3px solid alpha({t['accent']}, 0.45); }}
+window.galley-win button.galley-note-tab:checked {{ border-left-color: {t['accent']};
+    background-color: alpha({t['accent']}, 0.16); color: {t['fg']};
+    border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
+window.galley-win .galley-note-body {{ border: 1px solid alpha({t['accent']}, 0.45); border-top: none;
+    border-left: 3px solid {t['accent']}; }}
+/* Menus and drop-downs: GTK draws each as a small window of its own, so
+   they're styled here directly rather than through Galley's window. (These
+   rules only affect Galley, which loads them.) */
+menu, .menu, .context-menu {{ background-color: {t['btn']}; color: {t['fg']};
+    border: 1px solid {t['line']}; }}
+menu menuitem, .menu menuitem, .context-menu menuitem {{ background: transparent; color: {t['fg']};
+    text-shadow: none; }}
+menu menuitem label, .menu menuitem label {{ color: inherit; }}
+menu menuitem accelerator, .menu menuitem accelerator {{ color: {t['dim']}; }}
+menu menuitem:hover, .menu menuitem:hover, .context-menu menuitem:hover {{
+    background-color: {t['sel']}; color: {t['selfg']}; }}
+menu menuitem:hover accelerator, .menu menuitem:hover accelerator {{ color: alpha({t['selfg']}, 0.8); }}
+menu menuitem:disabled, .menu menuitem:disabled {{ color: alpha({t['fg']}, 0.45); }}
+menu menuitem check, menu menuitem radio, menu menuitem arrow {{ color: inherit; }}
+menu separator, .menu separator {{ background: {t['line']}; }}
+menu arrow {{ background: {t['btn']}; color: {t['fg']}; }}
+popover, popover.background {{ background-color: {t['btn']}; color: {t['fg']};
+    border: 1px solid {t['line']}; }}
+popover list, popover row {{ background: transparent; color: {t['fg']}; }}
+popover row:hover, popover row:selected {{ background-color: {t['sel']}; color: {t['selfg']}; }}
+"""
+
+
+# Editor themes made for the window themes, written out at startup so
+# GtkSourceView can find them. (A theme of the same name in your own
+# ~/.local/share/gtksourceview-4/styles is used instead, if there is one.)
+EDITOR_SCHEMES = {
+    "al-dark": '<?xml version="1.0" encoding="UTF-8"?>\n<!--\n\n  This file is part of GtkSourceView\n\n  GtkSourceView is free software; you can redistribute it and/or\n  modify it under the terms of the GNU Lesser General Public\n  License as published by the Free Software Foundation; either\n  version 2.1 of the License, or (at your option) any later version.\n\n  GtkSourceView is distributed in the hope that it will be useful,\n  but WITHOUT ANY WARRANTY; without even the implied warranty of\n  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU\n  Lesser General Public License for more details.\n\n  You should have received a copy of the GNU Lesser General Public\n  License along with this library; if not, write to the Free Software\n  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA\n\n-->\n<style-scheme id="al-dark" _name="Al Dark" version="1.0">\n  <author>Alan Taylor</author>\n  <_description>Color scheme using Pop color palette</_description>\n\n  <!-- Pop Palette -->\n  <color name="yellow"       value="#ffce51"/>\n  <color name="orange"       value="#faa41a"/>\n  <color name="red"          value="#f15d22"/>\n  <color name="magenta"      value="#FF3077"/>\n  <color name="violet"       value="#D86EEB"/>\n  <color name="blue"         value="#8D9DF7"/>\n  <color name="cyan"         value="#48b9c7"/>\n  <color name="green"        value="#73c48f"/>\n  \n  <color name="yellow_dark"  value="#cc9e2b"/>\n  <color name="orange_dark"  value="#be7704"/>\n  <color name="red_dark"     value="#faa41a"/>\n  <color name="magenta_dark" value="#D93F73"/>\n  <color name="violet_dark"  value="#9c27b0"/>\n  <color name="blue_dark"    value="#505FB5"/>\n  <color name="cyan_dark"    value="#39939E"/>\n  <color name="green_dark"   value="#01967a"/>\n  \n  <color name="fg"           value="#574F4A"/>\n  <color name="accent"       value="#FAA41A"/>\n  <color name="primary"      value="#48B9C7"/>\n  <color name="bg"           value="#F5F5F5"/>\n  <color name="bg_lighter"   value="#FAFAFA"/>\n  <color name="base"         value="#E5E5E5"/>\n  <color name="fg_dark"      value="#F6F6F6"/>\n  <color name="accent_dark"  value="#BE7704"/>\n  <color name="primary_dark" value="#2C8691"/>\n  <color name="bg_dark"      value="#3F3B39"/>\n  <color name="base_dark"    value="#4C4845"/>\n\n  <color name="base_darker"  value="#e0e0e0"/>\n  <color name="bg_darker"    value="#999999"/>\n  <color name="fg_lighter"   value="#888888"/>\n\n  <!-- Global Settings -->\n  <style name="text"                        foreground="fg_dark" background="bg_dark"/>\n  <style name="selection"                   foreground="bg_dark" background="cyan_dark"/>\n  <style name="cursor"                      foreground="fg_dark"/>\n  <style name="current-line"                background="base_dark"/>\n  <style name="line-numbers"                foreground="fg_dark" background="base_dark"/>\n  <style name="background-pattern"          background="base_dark"/>\n  \n  \n   <!-- *******  Markup ADDING FOR MARKDOWN-->\n   \n  <style name="def:emphasis"                italic="true"/>\n  <style name="def:strong-emphasis"         foreground="selection"/>\n  <style name="def:inline-code"             foreground="red"/>\n  <style name="def:insertion"               underline="single"/>\n  <style name="def:deletion"                strikethrough="true"/>\n  <style name="def:link-text"               foreground="base"/>\n  <style name="def:link-symbol"             foreground="base" bold="true"/>\n  <style name="def:link-destination"        italic="true" underline="single"/>\n  <style name="def:heading"                 foreground="accent"/>\n  <style name="def:thematic-break"          foreground="yellow"/>\n  <style name="def:preformatted-section"    foreground="blue_dark"/>\n  <style name="def:list-marker"             foreground="cyan_dark"/>\n\n  \n\n  <!-- Bracket Matching -->\n  <style name="bracket-match"               foreground="fg_dark" background="primary_dark"/>\n  <style name="bracket-mismatch"            foreground="fg_dark" background="accent_dark"/>\n\n  <!-- Right Margin -->\n  <style name="right-margin"                foreground="fg_dark" background="base_dark"/>\n\n  <!-- Search Matching -->\n  <style name="search-match"                foreground="fg_dark" background="yellow_dark"/>\n\n  <!-- Comments -->\n  <style name="def:comment"                 foreground="bg_darker"/>\n  <style name="def:shebang"                 foreground="base_darker" bold="true"/>\n  <style name="def:doc-comment-element"     italic="true"/>\n\n  <!-- Constants -->\n  <style name="def:constant"                foreground="orange"/>\n  <style name="def:special-char"            foreground="yellow"/>\n\n  <!-- Identifiers -->\n  <style name="def:identifier"              foreground="green"/>\n\n  <!-- Statements -->\n  <style name="def:statement"               foreground="blue"/>\n\n  <!-- Types -->\n  <style name="def:type"                    foreground="cyan"/>\n\n  <!-- Operators -->\n  <style name="def:operator"                foreground="green"/>\n\n  <!-- Others -->\n  <style name="def:preprocessor"            foreground="violet"/>\n  <style name="def:error"                   foreground="red" bold="true"/>\n  <style name="def:note"                    foreground="magenta" bold="true"/>\n  <style name="def:underlined"              italic="true" underline="single"/>\n\n  <!-- Heading styles, uncomment to enable -->\n\n  <style name="def:heading0"                scale="3.0"/>\n  <style name="def:heading1"                scale="2.5"/>\n  <style name="def:heading2"                scale="2.0"/>\n  <style name="def:heading3"                scale="1.7"/>\n  <style name="def:heading4"                scale="1.5"/>\n  <style name="def:heading5"                scale="1.3"/>\n  <style name="def:heading6"                scale="1.2"/>\n\n</style-scheme>\n',
+    "galley-meadow": """<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="galley-meadow" name="Galley Meadow" version="1.0">
+  <author>Galley</author>
+  <description>Pale sage paper, forest greens, and orange for emphasis</description>
+  <color name="paper" value="#fbfcf7"/>  <color name="ink" value="#2e3d33"/>
+  <color name="line" value="#eef2e5"/>   <color name="sage" value="#a3b18a"/>
+  <color name="fern" value="#588157"/>   <color name="hunter" value="#3a5a40"/>
+  <color name="forest" value="#344e41"/> <color name="brown" value="#504736"/>
+  <color name="orange" value="#f07032"/> <color name="muted" value="#8f9b88"/>
+  <color name="tint" value="#ebeee2"/>   <color name="select" value="#dbe2cb"/>
+  <style name="text" foreground="ink" background="paper"/>
+  <style name="selection" foreground="forest" background="select"/>
+  <style name="cursor" foreground="hunter"/>
+  <style name="current-line" background="line"/>
+  <style name="line-numbers" foreground="muted" background="paper"/>
+  <style name="right-margin" foreground="sage" background="line"/>
+  <style name="bracket-match" foreground="forest" background="select" bold="true"/>
+  <style name="search-match" foreground="forest" background="#f6cfb4"/>
+  <style name="def:heading" foreground="hunter" bold="true"/>
+  <style name="def:emphasis" italic="true"/>
+  <style name="def:strong-emphasis" bold="true"/>
+  <style name="def:inline-code" foreground="brown" background="tint"/>
+  <style name="def:preformatted-section" foreground="brown"/>
+  <style name="def:list-marker" foreground="fern" bold="true"/>
+  <style name="def:link-text" foreground="fern"/>
+  <style name="def:link-symbol" foreground="muted"/>
+  <style name="def:link-destination" foreground="muted" italic="true"/>
+  <style name="def:url" foreground="fern" underline="single"/>
+  <style name="def:thematic-break" foreground="orange" bold="true"/>
+  <style name="def:comment" foreground="muted" italic="true"/>
+  <style name="def:shebang" foreground="muted" bold="true"/>
+  <style name="def:constant" foreground="brown"/>
+  <style name="def:special-char" foreground="orange"/>
+  <style name="def:identifier" foreground="fern"/>
+  <style name="def:statement" foreground="hunter" bold="true"/>
+  <style name="def:type" foreground="forest"/>
+  <style name="def:preprocessor" foreground="brown"/>
+  <style name="def:error" foreground="#c0392b" bold="true"/>
+  <style name="def:note" foreground="orange" bold="true"/>
+</style-scheme>
+""",
+    "galley-nord": """<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="galley-nord" name="Galley Nord" version="1.0">
+  <author>Galley</author>
+  <description>The Nord palette: Polar Night, Frost and Aurora</description>
+  <color name="night0" value="#2e3440"/> <color name="night1" value="#3b4252"/>
+  <color name="night2" value="#434c5e"/> <color name="night3" value="#4c566a"/>
+  <color name="snow0" value="#d8dee9"/>  <color name="snow2" value="#eceff4"/>
+  <color name="frost0" value="#8fbcbb"/> <color name="frost1" value="#88c0d0"/>
+  <color name="frost2" value="#81a1c1"/> <color name="frost3" value="#5e81ac"/>
+  <color name="red" value="#bf616a"/>    <color name="orange" value="#d08770"/>
+  <color name="yellow" value="#ebcb8b"/> <color name="green" value="#a3be8c"/>
+  <color name="purple" value="#b48ead"/> <color name="comment" value="#616e88"/>
+  <style name="text" foreground="snow0" background="night0"/>
+  <style name="selection" foreground="snow2" background="night2"/>
+  <style name="cursor" foreground="snow0"/>
+  <style name="current-line" background="night1"/>
+  <style name="line-numbers" foreground="night3" background="night0"/>
+  <style name="right-margin" foreground="night3" background="night1"/>
+  <style name="bracket-match" foreground="snow2" background="night3" bold="true"/>
+  <style name="search-match" foreground="night0" background="yellow"/>
+  <style name="def:heading" foreground="frost1" bold="true"/>
+  <style name="def:emphasis" foreground="purple" italic="true"/>
+  <style name="def:strong-emphasis" foreground="snow2" bold="true"/>
+  <style name="def:inline-code" foreground="green" background="night1"/>
+  <style name="def:preformatted-section" foreground="green"/>
+  <style name="def:list-marker" foreground="frost2" bold="true"/>
+  <style name="def:link-text" foreground="frost0"/>
+  <style name="def:link-symbol" foreground="comment"/>
+  <style name="def:link-destination" foreground="comment" italic="true"/>
+  <style name="def:url" foreground="frost0" underline="single"/>
+  <style name="def:thematic-break" foreground="orange" bold="true"/>
+  <style name="def:comment" foreground="comment" italic="true"/>
+  <style name="def:shebang" foreground="comment" bold="true"/>
+  <style name="def:constant" foreground="purple"/>
+  <style name="def:special-char" foreground="yellow"/>
+  <style name="def:identifier" foreground="frost1"/>
+  <style name="def:statement" foreground="frost2" bold="true"/>
+  <style name="def:type" foreground="frost0"/>
+  <style name="def:preprocessor" foreground="frost3"/>
+  <style name="def:error" foreground="red" bold="true"/>
+  <style name="def:note" foreground="orange" bold="true"/>
+</style-scheme>
+""",
+}
+
+
+def install_editor_schemes():
+    """Write the window themes' partner editor themes to Galley's cache
+    folder, and tell GtkSourceView to look there (after your own folder)."""
+    if not GtkSource:
+        return
+    folder = Path(GLib.get_user_cache_dir()) / "galley" / "styles"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for scheme_id, xml in EDITOR_SCHEMES.items():
+            path = folder / f"{scheme_id}.xml"
+            if not path.exists() or path.read_text() != xml:
+                path.write_text(xml)
+    except OSError:
+        return
+    manager = GtkSource.StyleSchemeManager.get_default()
+    if str(folder) not in manager.get_search_path():
+        manager.append_search_path(str(folder))
 
 
 # =============================================================================
@@ -703,7 +1312,8 @@ class Doc:
         self.tab_page = Gtk.Box()
 
         # Tab: the file name and a close button.
-        self.label = Gtk.Label()
+        # Long names are shortened with "…" so tabs stay narrow; hover for the full path.
+        self.label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=TAB_NAME_CHARS)
         close = Gtk.Button(label="×", relief=Gtk.ReliefStyle.NONE,
                            focus_on_click=False, tooltip_text="Close (Ctrl+W)")
         close.connect("clicked", lambda _b: win.close_tab(self))
@@ -737,6 +1347,18 @@ AUTOSAVE_SECONDS = 30
 LINE_LENGTHS = [(0, "Full Width"), (60, "60 Characters"), (72, "72 Characters"),
                 (80, "80 Characters"), (100, "100 Characters")]
 FOCUS_LINE_LENGTH = 72   # focus mode's column, when no line length is set
+TAB_NAME_CHARS = 22   # longer file names are shortened with "…" in their tabs
+MIN_PANE_WIDTH = 240  # the narrowest the editor or preview may be, in pixels
+# The Notes view's accent: an orange that reads on light and dark themes alike.
+NOTE_ORANGE = "#e8711a"
+# The side panel's scrolling areas never scroll sideways, but "external"
+# (rather than "never") stops their contents deciding the panel's width:
+# with "never", one long heading, note or title in a big document would stop
+# the panel getting any narrower. Contents wrap or shorten to fit instead.
+PANEL_SCROLL = Gtk.PolicyType.EXTERNAL
+# The side panel's views, in the order they appear: (name, label).
+PANEL_VIEWS = [("outline", "Outline"), ("citations", "Citations"), ("files", "Files"),
+               ("notes", "Notes")]
 
 
 class Window(Gtk.Window):
@@ -763,6 +1385,29 @@ class Window(Gtk.Window):
         self.focus_mode = False
         self.zoom = settings.get("zoom", 1.0)
         self.autosave = bool(settings.get("autosave", False))
+        # Opening a file: in a new tab (the usual), or in place of the current one.
+        self.new_tabs = bool(settings.get("open_in_new_tabs", True))
+        # The window theme ("system", or one of WINDOW_THEMES), and whether
+        # choosing one also switches the editor to its partner theme.
+        self.window_theme = settings.get("window_theme", "system")
+        if self.window_theme not in WINDOW_THEMES:
+            self.window_theme = "system"
+        self.theme_sets_editor = bool(settings.get("theme_sets_editor", True))
+        self.note_accent = NOTE_ORANGE
+        # Footnotes: renumber when inserting one (on unless turned off), and
+        # when saving (off unless turned on).
+        self.keep_footnotes_in_order = bool(settings.get("keep_footnotes_in_order", True))
+        self.renumber_on_save = bool(settings.get("renumber_footnotes_on_save", False))
+        # The side panel: which side, and which of its views are offered.
+        self.panel_side = "left" if settings.get("panel_side") == "left" else "right"
+        names = [n for n, _label in PANEL_VIEWS]
+        self.panel_views = [n for n in settings.get("panel_views", names) if n in names] or names
+        if "notes" not in self.panel_views and not settings.get("notes_view_offered"):
+            # A view added after you chose your views: show it once, so you
+            # know it's there (Settings → Side Panel can hide it again).
+            self.panel_views.append("notes")
+            settings["notes_view_offered"] = True
+            save_settings(settings)
         self.line_length = settings.get("line_length", 0)
         self.editor_font = settings.get("editor_font")   # e.g. "Fira Mono 11"; None = system
         self.outline_entries = []
@@ -779,16 +1424,30 @@ class Window(Gtk.Window):
         # order as the panes they control.
         self.settings_btn = icon_button(Gtk.MenuButton, "galley-menu-symbolic", "☰", "Settings")
         self.header.pack_end(self.settings_btn)
-        self.panel_btn = icon_button(Gtk.ToggleButton, "galley-sidebar-symbolic", "Panel",
-                                     "Show or hide the side panel: outline and citations (F9)")
-        self.panel_btn.set_active(bool(settings.get("panel", settings.get("outline", False))))
-        self.panel_btn.connect("toggled", lambda b: self.show_panel(b.get_active()))
-        self.header.pack_end(self.panel_btn)
+        # The side panel's button sits on the same side as the panel, so
+        # there's one at each end of the header bar and only one is shown.
+        # self.panel_btn always means the one in use.
+        tip = "Show or hide the side panel (F9)"
+        panel_open = bool(settings.get("panel", settings.get("outline", False)))
+        self.panel_buttons = {
+            "right": icon_button(Gtk.ToggleButton, "galley-sidebar-symbolic", "Panel", tip),
+            "left": icon_button(Gtk.ToggleButton, "galley-sidebar-left-symbolic", "Panel", tip),
+        }
+        for side, button in self.panel_buttons.items():
+            button.set_active(panel_open)
+            button.connect("toggled", self._on_panel_button)
+            button.set_no_show_all(side != self.panel_side)
+        self.header.pack_end(self.panel_buttons["right"])
+        self.header.pack_start(self.panel_buttons["left"])
+        self.header.child_set_property(self.panel_buttons["left"], "position", 0)   # leftmost
         self.preview_btn = icon_button(Gtk.ToggleButton, "galley-preview-symbolic", "Preview",
                                        "Show or hide the preview (Ctrl+Shift+P)")
         self.preview_btn.set_active(self.preview_on)
         self.preview_btn.connect("toggled", lambda b: self.set_preview(b.get_active()))
         self.header.pack_end(self.preview_btn)
+        self.theme_btn = icon_button(Gtk.Button, "galley-theme-symbolic", "Theme", "Window theme")
+        self.theme_btn.connect("clicked", lambda _b: self.cycle_window_theme())
+        self.header.pack_end(self.theme_btn)
 
         # The tab row, one tab per open file. It spans the whole window, above
         # the editor and the preview alike (both show the current tab's file).
@@ -803,18 +1462,43 @@ class Window(Gtk.Window):
         self.outline = Gtk.ListBox(activate_on_single_click=True)
         self.outline.get_style_context().add_class("galley-outline")
         self.outline.connect("row-activated", self._on_outline_row)
-        outline_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        outline_scroll = Gtk.ScrolledWindow(hscrollbar_policy=PANEL_SCROLL)
         outline_scroll.add(self.outline)
 
         # The side panel (F9): Outline or Citations, chosen at its top.
-        self.panel_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        self.panel_stack.add_titled(outline_scroll, "outline", "Outline")
-        self.panel_stack.add_titled(self._citations_page(), "citations", "Citations")
-        self.panel_stack.add_titled(self._files_page(settings), "files", "Files")
-        switcher = Gtk.StackSwitcher(stack=self.panel_stack, halign=Gtk.Align.CENTER,
-                                     margin_top=4, margin_bottom=4)
-        switcher.get_style_context().add_class("galley-switcher")
+        # hhomogeneous=False: the panel needs only as much width as the view
+        # showing, not as much as the widest of them.
+        self.panel_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE,
+                                     hhomogeneous=False)
+        self.panel_pages = {"outline": outline_scroll,
+                            "citations": self._citations_page(),
+                            "files": self._files_page(settings),
+                            "notes": self._notes_page()}
+        for name, label in PANEL_VIEWS:
+            self.panel_stack.add_titled(self.panel_pages[name], name, label)
+        # The buttons that switch views: joined in a row ("linked"), equal in
+        # width, with labels that shorten when the panel is narrow. Radio
+        # buttons drawn as plain buttons, so exactly one is pressed in.
+        switcher = Gtk.Box(homogeneous=True, margin_top=4, margin_bottom=4,
+                           margin_start=6, margin_end=6)
+        for style in ("linked", "galley-switcher"):
+            switcher.get_style_context().add_class(style)
+        self.view_buttons, group = {}, None
+        for name, label in PANEL_VIEWS:
+            button = shrinking_button(label, f"Show the {label.lower()} (in the side panel)",
+                                      kind=Gtk.RadioButton, draw_indicator=False)
+            if group:
+                button.join_group(group)
+            group = group or button
+            button.connect("toggled", lambda b, n=name:
+                           b.get_active() and self.panel_stack.set_visible_child_name(n))
+            switcher.pack_start(button, True, True, 0)
+            self.view_buttons[name] = button
+        self.panel_stack.connect("notify::visible-child-name", lambda st, _p:
+                                 self.view_buttons[st.get_visible_child_name()].set_active(True))
+        self.panel_switcher = switcher
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=150)
+        self.panel.get_style_context().add_class("galley-panel")   # for window themes
         self.panel.pack_start(switcher, False, False, 0)
         self.panel.pack_start(self.panel_stack, True, True, 0)
         # Drag the divider to resize the panel; its width is remembered.
@@ -867,9 +1551,24 @@ class Window(Gtk.Window):
         self.style_label = Gtk.Label(xalign=1, ellipsize=Pango.EllipsizeMode.START)
         self.status_bar = Gtk.Box(spacing=12, margin_start=10, margin_end=10,
                                   margin_top=3, margin_bottom=3)
+        self.status_bar.get_style_context().add_class("galley-status")   # for window themes
         for label in (self.stats_label, self.style_label):
             label.get_style_context().add_class("dim-label")
         self.status_bar.pack_start(self.stats_label, True, True, 0)
+        # Shown only when the footnotes have a problem; click to see them.
+        self.footnote_btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE, focus_on_click=False,
+                                       tooltip_text="Click to see the footnote problems")
+        self.footnote_btn.connect("clicked", self.show_footnote_problems)
+        self.footnote_btn.set_no_show_all(True)
+        self.footnote_problems = []
+        self.footnote_repeats = {}
+        self.footnote_order = None
+        self.status_bar.pack_start(self.footnote_btn, False, False, 0)
+        # Brief messages from Galley ("Footnotes renumbered…") appear here.
+        self.message_label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.message_label.set_no_show_all(True)
+        self.message_id = 0
+        self.status_bar.pack_start(self.message_label, True, True, 0)
         self.status_bar.pack_end(self.style_label, False, False, 0)
 
         # One preview on the right, showing the current tab. The page is
@@ -887,26 +1586,43 @@ class Window(Gtk.Window):
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=600)
         paned.pack1(self.left, resize=True, shrink=False)
         paned.pack2(self.view, resize=True, shrink=False)
+        # Neither the editor nor the preview may be squeezed narrower than
+        # this, so the divider between them can never hide either one.
+        self.left.set_size_request(MIN_PANE_WIDTH, -1)
+        self.view.set_size_request(MIN_PANE_WIDTH, -1)
+        self.content_paned = paned
+        # The document area: the tab row, the editor and preview, and the
+        # status bar, stacked top to bottom. The side panel sits beside this
+        # whole area, so it runs the full height of the window, from the
+        # header bar down.
+        self.status_line = Gtk.Separator()   # the thin line above the status bar
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.content.pack_start(self.notebook, False, False, 0)   # the tab row
+        self.content.pack_start(paned, True, True, 0)
+        self.content.pack_start(self.status_line, False, False, 0)
+        self.content.pack_start(self.status_bar, False, False, 0)
         # The side panel sits at the right, beside the preview. It keeps its
         # width when the window resizes; drag its edge to change it.
         self.outer = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-        self.outer.pack1(paned, resize=True, shrink=False)
-        self.outer.pack2(self.panel, resize=False, shrink=False)
+        self._arrange_panel()
         self.outer.connect("notify::position", self._on_panel_resized)
-        window_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        window_box.pack_start(self.notebook, False, False, 0)   # the tab row, on top
-        window_box.pack_start(self.outer, True, True, 0)
-        self.status_line = Gtk.Separator()   # the thin line above the status bar
-        window_box.pack_start(self.status_line, False, False, 0)
-        window_box.pack_start(self.status_bar, False, False, 0)
-        self.add(window_box)
+        self.add(self.outer)
 
         # Editor text size, shared by all tabs.
         self.zoom_css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), self.zoom_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # The window theme's style rules: a step above Galley's other rules,
+        # so the theme's colours win.
+        self.get_style_context().add_class("galley-win")
+        self.theme_css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.theme_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.system_prefers_dark = Gtk.Settings.get_default().get_property(
+            "gtk-application-prefer-dark-theme")
 
         self._fill_menubar()
+        self.apply_window_theme(self.window_theme, starting=True)
 
         # Keyboard shortcuts.
         accel = Gtk.AccelGroup()
@@ -931,6 +1647,7 @@ class Window(Gtk.Window):
                         ("<Control><Shift>p", lambda: self.preview_btn.set_active(not self.preview_btn.get_active())),
                         ("F9", lambda: self.panel_btn.set_active(not self.panel_btn.get_active())),
                         ("F8", lambda: self.show_panel_page("files")),
+                        ("F7", lambda: self.show_panel_page("notes")),
                         ("<Control>question", self.show_shortcuts), ("F1", self.show_shortcuts),
                         ("F11", lambda: self.focus_item.set_active(not self.focus_item.get_active())),
                         ("<Control>plus", lambda: self.set_zoom(+1)),
@@ -962,7 +1679,7 @@ class Window(Gtk.Window):
         self.add_tab()
         if md_paths:
             for path in md_paths:
-                self.open_path(path)
+                self.open_path(path, new_tab=True)   # files named at start: one tab each
         else:
             self.restore_session()
         self.apply_zoom()
@@ -975,6 +1692,7 @@ class Window(Gtk.Window):
         super().show_all()
         self.set_preview(self.preview_on)   # hide the preview if it was hidden last time
         self.panel.set_visible(self.panel_btn.get_active())
+        self.apply_panel_views()
         GLib.idle_add(self._place_panel)
         self.panel_stack.set_visible_child_name(load_settings().get("panel_page", "outline"))
         self.panel_stack.connect("notify::visible-child-name", self._on_panel_page)
@@ -1061,7 +1779,13 @@ class Window(Gtk.Window):
     def _update_tab(self, doc):
         """Refresh a tab's label: its name, with * if it has unsaved changes."""
         star = "*" if doc.buffer.get_modified() else ""
-        doc.label.set_text(star + doc.name())
+        text = star + doc.name()
+        doc.label.set_text(text)
+        # A shortened label is otherwise allowed to shrink to just "…", and
+        # GTK gives tabs as little room as they'll accept. So ask for room
+        # for the whole name, up to TAB_NAME_CHARS characters; only names
+        # longer than that are shortened.
+        doc.label.set_width_chars(min(len(text), TAB_NAME_CHARS))
         doc.tab.set_tooltip_text(str(doc.path) if doc.path else "Not saved yet")
 
     # --- Menus ----------------------------------------------------------
@@ -1123,8 +1847,21 @@ class Window(Gtk.Window):
         autosave = self._item("Autosave", lambda i: self.set_autosave(i.get_active()),
                               kind="check")
         autosave.set_active(self.autosave)
+        new_tabs = self._item("Open Files in New Tabs", lambda i: self.set_new_tabs(i.get_active()),
+                              kind="check")
+        new_tabs.set_active(self.new_tabs)
+        new_tabs.set_tooltip_text("Off: opening a file replaces the one in the current tab")
         autosave.set_tooltip_text(f"Save named files {AUTOSAVE_SECONDS} seconds after you stop typing")
-        items = [self.focus_item, autosave, None,
+        keep_order = self._item("Keep Footnotes in Order", kind="check",
+                                fn=lambda i: self._set_flag("keep_footnotes_in_order", i.get_active()))
+        keep_order.set_active(self.keep_footnotes_in_order)
+        keep_order.set_tooltip_text("When you insert a footnote between others, renumber them all "
+                                    "so the numbers stay in reading order")
+        on_save = self._item("Renumber Footnotes When Saving", kind="check",
+                             fn=lambda i: self._set_flag("renumber_footnotes_on_save", i.get_active()))
+        on_save.set_active(self.renumber_on_save)
+        on_save.set_tooltip_text("Each time you save, put footnotes typed by hand into reading order")
+        items = [self.focus_item, autosave, new_tabs, None, keep_order, on_save, None,
                  self._item("Larger Text", lambda: self.set_zoom(+1), "<Control>plus"),
                  self._item("Smaller Text", lambda: self.set_zoom(-1), "<Control>minus"),
                  self._item("Normal Text Size", lambda: self.set_zoom(0)),
@@ -1132,7 +1869,21 @@ class Window(Gtk.Window):
                  self._item("Use System Font", lambda: self.set_editor_font(None)),
                  self._submenu("Line Length", self._line_length_items()),
                  self._submenu("Bibliography Style", self._style_items()),
+                 self._submenu("Side Panel", self._radio_items(
+                     [("right", "On the Right"), ("left", "On the Left")],
+                     self.panel_side, self.set_panel_side) + [None] + self._panel_view_items()),
                  None]
+        theme_choices = [("system", "Follow System")] + [
+            (tid, WINDOW_THEMES[tid]["name"]) for tid in THEME_CYCLE]
+        self.window_theme_items = dict(zip(
+            [tid for tid, _name in theme_choices],
+            self._radio_items(theme_choices, self.window_theme, self.apply_window_theme)))
+        pairing = self._item("Change the Editor Theme Too", kind="check",
+                             fn=lambda i: self._set_flag("theme_sets_editor", i.get_active()))
+        pairing.set_active(self.theme_sets_editor)
+        pairing.set_tooltip_text("Choosing a window theme also switches the editor to its partner theme")
+        items.append(self._submenu("Window Theme", list(self.window_theme_items.values())
+                                   + [None, pairing]))
         if GtkSource:
             items.append(self._submenu("Editor Theme", self._theme_items()))
         items += [self._item("Stylesheet…", self.choose_css, "<Control><Shift>y"),
@@ -1180,6 +1931,7 @@ class Window(Gtk.Window):
                 ("View", None),
                 ("Show or hide the preview", "<Control><Shift>p"),
                 ("Show or hide the side panel", "F9"), ("Show your project's files", "F8"),
+                ("Show and edit the footnotes", "F7"),
                 ("Focus mode", "F11"),
                 ("Larger text", "<Control>plus"), ("Smaller text", "<Control>minus"),
                 ("Find", "<Control>f"), ("Find and replace", "<Control>h"),
@@ -1219,7 +1971,9 @@ class Window(Gtk.Window):
         current = saved if saved in ids else ("classic" if "classic" in ids else ids[0])
         self.apply_theme(current)
         choices = [(sid, manager.get_scheme(sid).get_name()) for sid in ids]
-        return self._radio_items(choices, current, self.choose_theme)
+        items = self._radio_items(choices, current, self.choose_theme)
+        self.editor_theme_items = dict(zip(ids, items))   # so a window theme can tick its partner
+        return items
 
     def apply_theme(self, scheme_id):
         """Use editor colour theme `scheme_id` in every tab."""
@@ -1228,6 +1982,59 @@ class Window(Gtk.Window):
             d.buffer.set_style_scheme(self.scheme)
         if self.focus_mode:
             self.update_dimming()
+
+    def apply_window_theme(self, theme_id, starting=False):
+        """Use a window theme ("system" for none of Galley's own), and, if
+        that's turned on, its partner editor theme. Remembered for next time."""
+        if theme_id not in WINDOW_THEMES:
+            theme_id = "system"
+        self.window_theme = theme_id
+        theme = WINDOW_THEMES.get(theme_id)
+        try:
+            self.theme_css.load_from_data(window_theme_css(theme).encode() if theme else b"")
+        except GLib.Error as e:   # a rule GTK didn't understand: carry on without the theme
+            print(f"Galley: couldn’t use the {theme_id} theme: {e.message}", file=sys.stderr)
+            self.theme_css.load_from_data(b"")
+        # Menus and dialogs come from the desktop theme: ask for its dark or
+        # light variant to match.
+        Gtk.Settings.get_default().set_property(
+            "gtk-application-prefer-dark-theme",
+            theme["dark"] if theme else self.system_prefers_dark)
+        self.note_accent = theme["accent"] if theme else NOTE_ORANGE
+        if not starting:
+            self._save_setting("window_theme", theme_id)
+            if theme and self.theme_sets_editor and GtkSource:
+                item = getattr(self, "editor_theme_items", {}).get(theme["scheme"])
+                if item:
+                    item.set_active(True)   # ticks it in the menu, and switches to it
+                else:
+                    self._flash(f"The {theme['name']} editor theme isn’t installed")
+            self.apply_zoom()               # the Notes view's accents follow the theme
+            self.notes_signature = None     # rebuild the notes in the new accent
+            self.update_notes()
+        item = getattr(self, "window_theme_items", {}).get(theme_id)
+        if item and not item.get_active():
+            item.set_active(True)
+        self._update_theme_button()
+
+    def cycle_window_theme(self):
+        """The header bar's theme button: on to the next theme in the cycle."""
+        if self.window_theme in THEME_CYCLE:
+            nxt = THEME_CYCLE[(THEME_CYCLE.index(self.window_theme) + 1) % len(THEME_CYCLE)]
+        else:
+            nxt = THEME_CYCLE[0]
+        self.apply_window_theme(nxt)
+        self._flash(f"Theme: {WINDOW_THEMES[nxt]['name']}", seconds=2)
+
+    def _update_theme_button(self):
+        """Say on the theme button which theme is on, and which comes next."""
+        if self.window_theme in THEME_CYCLE:
+            now = WINDOW_THEMES[self.window_theme]["name"]
+            nxt = THEME_CYCLE[(THEME_CYCLE.index(self.window_theme) + 1) % len(THEME_CYCLE)]
+        else:
+            now, nxt = "following your system", THEME_CYCLE[0]
+        self.theme_btn.set_tooltip_text(f"Theme: {now}. Click for {WINDOW_THEMES[nxt]['name']} "
+                                        "(Settings → Window Theme for more)")
 
     def choose_theme(self, scheme_id):
         """Switch editor theme and remember the choice."""
@@ -1319,15 +2126,36 @@ class Window(Gtk.Window):
         if path:
             self.open_path(path)
 
-    def open_path(self, path):
-        """Open a file in its own tab, or switch to it if it's already open."""
+    def _set_flag(self, key, on):
+        """Turn one of the on/off settings on or off, and remember it."""
+        attribute = {"keep_footnotes_in_order": "keep_footnotes_in_order",
+                     "renumber_footnotes_on_save": "renumber_on_save",
+                     "theme_sets_editor": "theme_sets_editor"}[key]
+        setattr(self, attribute, on)
+        self._save_setting(key, on)
+
+    def set_new_tabs(self, on):
+        """Settings → Open Files in New Tabs."""
+        self.new_tabs = on
+        self._save_setting("open_in_new_tabs", on)
+
+    def open_path(self, path, new_tab=None):
+        """Open a file, or switch to it if it's already open. It opens in a
+        new tab, or (with Open Files in New Tabs off) in place of the current
+        tab's file, after offering to save that. `new_tab` overrides the
+        setting: reopening last session's tabs always uses new tabs."""
         path = Path(path).resolve()
         for d in self.docs.values():
             if d.path == path:
                 self.show_doc(d)
                 return
+        if new_tab is None:
+            new_tab = self.new_tabs
         if not self.doc.is_blank():
-            self.add_tab()
+            if new_tab:
+                self.add_tab()
+            elif not self.maybe_save():
+                return   # you cancelled: keep the current file
         self.load(path)
 
     def load(self, path):
@@ -1355,6 +2183,12 @@ class Window(Gtk.Window):
         Returns True if it was saved."""
         if not self.md_path:
             return self.save_as()
+        if self.renumber_on_save:
+            self.buffer.begin_user_action()
+            changed = self._renumber_in_buffer()
+            self.buffer.end_user_action()
+            if changed:
+                self._flash("Footnotes renumbered in reading order before saving (Ctrl+Z undoes)")
         return self.save_doc(self.doc)
 
     def save_doc(self, doc, quiet=False):
@@ -1442,10 +2276,20 @@ class Window(Gtk.Window):
             return
         self._flash(f"Exported {path.name}")
 
-    def _flash(self, message):
-        """Show a short message in the header bar for a few seconds."""
-        self.header.set_subtitle(message)
-        GLib.timeout_add_seconds(3, lambda: self._update_title() or False)
+    def _flash(self, message, seconds=5):
+        """Show a short message in the status bar for a few seconds."""
+        self._update_title()   # clears "Exporting PDF…" and the like from the title
+        if self.message_id:
+            GLib.source_remove(self.message_id)   # a new message replaces the old
+        self.message_label.set_text(message)
+        self.message_label.show()
+
+        def clear():
+            """Time's up: hide the message."""
+            self.message_id = 0
+            self.message_label.hide()
+            return False
+        self.message_id = GLib.timeout_add_seconds(seconds, clear)
 
     # --- Recent files ---------------------------------------------------
     # Uses the desktop's shared list of recent files, so files opened in
@@ -1650,6 +2494,7 @@ class Window(Gtk.Window):
             None,
             ("Link to Zotero item", "<Control><Shift>k", self.link_zotero),
             ("Insert footnote", "<Control><Alt>f", self.insert_footnote),
+            ("Renumber footnotes", "<Control><Alt><Shift>f", self.renumber_footnotes),
         ]
 
     def format_actions_flat(self):
@@ -1737,18 +2582,20 @@ class Window(Gtk.Window):
         buf.delete_mark(start_mark)
         buf.delete_mark(end_mark)
 
-    def insert_footnote(self):
+    def insert_footnote(self, note_text=""):
         """Ctrl+Alt+F: add a footnote, or jump between a footnote and its note.
 
-        In the text: insert the next number, such as [^3], at the cursor (after
-        the selection, if there is one), add "[^3]: " where the footnotes are
-        kept, and put the cursor there, ready to type the note.
+        In the text: add a new footnote at the cursor (after the selection, if
+        there is one), with its note where the notes are kept, then put the
+        cursor in the note, ready to type. `note_text` starts the note off,
+        such as a citation. With Keep Footnotes in Order on, footnotes after
+        the new one are renumbered so the numbers stay in reading order.
         On a note's line: jump back to where the note is referenced."""
         buf = self.buffer
         text = self.text()
         _start, _cursor, _end, line, _col = self._current_line()
         on_note = FOOTNOTE_DEF.match(line)
-        if on_note:
+        if on_note and not note_text:
             ref = re.search(r"\[\^%s\](?!:)" % re.escape(on_note.group(1)), text)
             if ref:
                 it = buf.get_iter_at_offset(ref.end())
@@ -1757,36 +2604,155 @@ class Window(Gtk.Window):
             else:
                 self._flash("This note isn’t referenced in the text")
             return
-        label = next_footnote_label(text)
         bounds = buf.get_selection_bounds()
-        where = bounds[1] if bounds else buf.get_iter_at_mark(buf.get_insert())
-        buf.begin_user_action()
-        buf.insert(where, f"[^{label}]")
-        lines = self.text().split("\n")
-        n = footnote_definition_line(lines)
-        # A blank line before the notes, unless the line above is a note too.
-        if n >= len(lines):
-            # At the very end. If the text ends with a line break, the last
-            # "line" is empty, and the one to look at is the line before it.
-            ends_with_break = lines[-1] == ""
-            above = lines[-2] if ends_with_break and len(lines) > 1 else lines[-1]
-            lead = "" if (not above.strip() or FOOTNOTE_DEF.match(above)) else "\n"
-            it = buf.get_end_iter()
-            note = ("" if ends_with_break else "\n") + lead + f"[^{label}]: "
-        else:
-            above = lines[n - 1] if n > 0 else ""
-            lead = "" if (not above.strip() or FOOTNOTE_DEF.match(above)) else "\n"
-            it = buf.get_iter_at_line(n)
-            note = lead + f"[^{label}]: \n" + ("\n" if lines[n].strip() else "")
-        mark = buf.create_mark(None, it, True)
-        buf.insert(it, note)
+        where = (bounds[1] if bounds else buf.get_iter_at_mark(buf.get_insert())).get_offset()
+        new_text, label = add_footnote(text, where, note_text)
+        label, others = self._apply_footnote_change(new_text, label, self.keep_footnotes_in_order,
+                                                    stay=self.notes_showing())
+        if others:
+            self._flash(f"Added footnote [^{label}]; the footnotes after it were renumbered "
+                        "to stay in order (Ctrl+Z undoes)")
+
+    def split_repeat(self, label):
+        """The notice's fix for a repeated number: the repeat becomes a new
+        footnote with its own empty note, everything is renumbered in reading
+        order, and the cursor goes to the new note."""
+        result = split_repeated_footnote(self.text(), label)
+        if not result:
+            return
+        new_label, others = self._apply_footnote_change(*result, renumber=True)
+        self._flash(f"Inserted a new footnote [^{new_label}] and renumbered the footnotes; "
+                    "type its note here (Ctrl+Z undoes)")
+
+    def _apply_footnote_change(self, new_text, label, renumber, stay=False):
+        """Put changed text into the editor as one undo step, renumbering first
+        if asked (and possible), and put the cursor at the end of footnote
+        `label`'s note. With `stay` (the Notes view is open), the cursor
+        stays in the text just after the new reference, and the note is
+        opened for typing in the Notes view instead. Returns (its label
+        after renumbering, whether any other footnote's number changed)."""
+        others = False
+        if renumber and not any(k == "duplicate" for k, _l, _p in footnote_problems(new_text)):
+            renumbered, mapping = footnote_renumbering(new_text)
+            if renumbered is not None:
+                others = any(old != num for old, num in mapping.items() if old != label)
+                new_text, label = renumbered, mapping.get(label, label)
+        buf = self.buffer
+        buf.begin_user_action()   # one Ctrl+Z undoes all of it
+        buf.set_text(new_text)
         buf.end_user_action()
-        # The cursor goes just after "[^3]: ", ready for the note.
-        cursor = buf.get_iter_at_mark(mark)
-        cursor.forward_chars(len(note) - len(note.lstrip("\n")) + len(f"[^{label}]: "))
-        buf.delete_mark(mark)
+        self.doc.nowrap_blocks = None
+        if stay:
+            ref = re.search(r"\[\^%s\](?!:)" % re.escape(label), new_text)
+            cursor = buf.get_iter_at_offset(ref.end() if ref else 0)
+            buf.place_cursor(cursor)
+            self.scroll_editor_to(self.editor, cursor, 0.4)
+            self.update_notes()
+            self.focus_note(label)
+            return label, others
+        end = note_end(new_text, label)
+        cursor = buf.get_iter_at_offset(end if end is not None else 0)
         buf.place_cursor(cursor)
         self.scroll_editor_to(self.editor, cursor, 0.4)
+        self.editor.grab_focus()
+        return label, others
+
+    def renumber_footnotes(self):
+        """The Renumber Footnotes command: number footnotes 1, 2, 3… in
+        reading order and put their notes in the same order, saying what
+        changed. One undo step."""
+        text = self.text()
+        duplicates = [(label, pos) for kind, label, pos in footnote_problems(text)
+                      if kind == "duplicate"]
+        if duplicates:
+            label, pos = duplicates[0]
+            self._jump_to_offset(pos)
+            dlg = Gtk.MessageDialog(
+                transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
+                buttons=Gtk.ButtonsType.OK, text="Footnotes can’t be renumbered yet",
+                secondary_text=f"Two notes are both labelled [^{label}], and Galley can’t tell "
+                               "which one the text means. The cursor is now on the second one: "
+                               "delete it, or give it a new number and refer to it in the text, "
+                               "then renumber again.")
+            dlg.run()
+            dlg.destroy()
+            return
+        self.buffer.begin_user_action()
+        result = self._renumber_in_buffer()
+        self.buffer.end_user_action()
+        if result is None:
+            self._flash("There are no numbered footnotes to renumber")
+        elif result is False:
+            self._flash("The footnotes are already in reading order")
+        else:
+            count = len(footnote_renumbering(self.text())[1])
+            self._flash(f"Renumbered {count} footnote{'s' if count != 1 else ''} 1–{count} in "
+                        "reading order, with their notes in the same order (Ctrl+Z undoes)")
+
+    def _renumber_in_buffer(self):
+        """Renumber the current tab's footnotes in place, keeping the cursor
+        and scroll position. The caller groups it into one undo step.
+        Returns None (no numbered footnotes), False (already in order, or
+        duplicates prevent it) or True (renumbered)."""
+        text = self.text()
+        if any(kind == "duplicate" for kind, _label, _pos in footnote_problems(text)):
+            return False
+        new_text, _mapping = footnote_renumbering(text)
+        if new_text is None:
+            return None
+        if new_text == text:
+            return False
+        buf = self.buffer
+        offset = buf.get_iter_at_mark(buf.get_insert()).get_offset()
+        scroll = self.editor.get_vadjustment().get_value()
+        buf.set_text(new_text)
+        self.doc.nowrap_blocks = None
+        buf.place_cursor(buf.get_iter_at_offset(min(offset, buf.get_char_count())))
+        GLib.idle_add(lambda: self.editor.get_vadjustment().set_value(scroll) or False)
+        return True
+
+    def update_footnote_problems(self):
+        """Check the current tab's footnotes, and show or hide the notice:
+        mistakes first, then footnote numbers used more than once, then
+        whether the numbers are out of order."""
+        text = self.text()
+        self.footnote_problems = footnote_problems(text)
+        self.footnote_repeats = footnote_repeats(text)
+        self.footnote_order = footnotes_out_of_order(text)
+        count = (len(self.footnote_problems) + len(self.footnote_repeats)
+                 + (1 if self.footnote_order is not None else 0))
+        self.footnote_btn.set_label(f"⚠ {count} footnote issue{'s' if count != 1 else ''}")
+        self.footnote_btn.set_visible(count > 0)
+
+    def show_footnote_problems(self, button):
+        """The notice's menu: each issue, and what can be done about it."""
+        menu = Gtk.Menu()
+        text = self.text()
+        for kind, label, pos in self.footnote_problems:
+            item = Gtk.MenuItem.new_with_label(footnote_problem_text(kind, label))
+            item.connect("activate", lambda _i, p=pos: self._jump_to_offset(p))
+            menu.append(item)
+        for label, spots in self.footnote_repeats.items():
+            # One fix: the repeat becomes a new footnote, then renumber.
+            times = "twice" if len(spots) == 2 else f"{len(spots)} times"
+            item = Gtk.MenuItem.new_with_label(
+                f"[^{label}] is used {times}: insert a new footnote and renumber")
+            item.connect("activate", lambda _i, l=label: self.split_repeat(l))
+            menu.append(item)
+        if self.footnote_order is not None:
+            item = Gtk.MenuItem.new_with_label(footnote_problem_text("order", ""))
+            item.connect("activate", lambda _i: self.renumber_footnotes())
+            menu.append(item)
+        menu.show_all()
+        menu.attach_to_widget(button, None)
+        menu.popup_at_widget(button, Gdk.Gravity.NORTH_WEST, Gdk.Gravity.SOUTH_WEST, None)
+
+    def _jump_to_offset(self, offset):
+        """Put the cursor at a position in the text, and scroll to it."""
+        it = self.buffer.get_iter_at_offset(offset)
+        self.buffer.place_cursor(it)
+        self.scroll_editor_to(self.editor, it, 0.3)
+        self.editor.grab_focus()
 
     def insert_link(self):
         """Turn the selection into [text](url), selecting the part to fill in."""
@@ -1926,7 +2892,7 @@ class Window(Gtk.Window):
         if doc and self.autosave and doc.path:
             self.schedule_autosave(doc)
         if self.doc and buffer is self.buffer:
-            self.follow_edit = True
+            self.follow_edit = not self.writing_note   # see _write_note
             self.schedule_render()
             if self.focus_mode:
                 self.update_dimming()
@@ -1971,6 +2937,8 @@ class Window(Gtk.Window):
         self.update_stats()
         self.update_outline()
         self.update_table_wrap()
+        self.update_footnote_problems()
+        self.update_notes()
         # Hand the page the new content. json.dumps turns each Python value
         # into a safe JavaScript value, quotes and all.
         self.run_js("mdpUpdate(%s, %s, %s, %d, %s);" % (
@@ -2022,7 +2990,19 @@ class Window(Gtk.Window):
         self.view.set_visible(on)
         if on:
             self.render()
+            GLib.idle_add(self._balance_preview)
         self._save_setting("preview", on)
+
+    def _balance_preview(self):
+        """If the divider has left the preview cramped (say, because the side
+        panel took up room while the preview was hidden), split the space
+        between editor and preview evenly."""
+        total = self.content_paned.get_allocated_width()
+        if total <= 1:
+            return True   # not laid out yet: try again shortly
+        if self.view.get_allocated_width() < MIN_PANE_WIDTH + 40:
+            self.content_paned.set_position(total // 2)
+        return False
 
     def _save_setting(self, key, value):
         """Change one setting and save the settings file."""
@@ -2052,15 +3032,14 @@ class Window(Gtk.Window):
         self.files_tree.set_search_column(0)   # type to jump to a name
         self.files_tree.connect("row-activated", self._on_file_row)
         self.files_tree.connect("test-expand-row", self._on_folder_opening)
-        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=PANEL_SCROLL)
         scroller.add(self.files_tree)
         self.files_title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE,
                                      margin_start=8, margin_end=8, margin_top=2, margin_bottom=4)
         self.files_hint = Gtk.Label(wrap=True, margin=12,
-                                    label="Choose a folder to see its Markdown files here.")
+                                    label="Open a file, or choose a folder, to see Markdown files here.")
         self.files_hint.get_style_context().add_class("dim-label")
-        folder_btn = Gtk.Button(label="Open Folder…", margin=6,
-                                tooltip_text="Choose the folder to show here")
+        folder_btn = shrinking_button("Open Folder…", "Choose the folder to show here", margin=6)
         folder_btn.connect("clicked", lambda _b: self.choose_project_folder())
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.pack_start(self.files_title, False, False, 0)
@@ -2074,21 +3053,34 @@ class Window(Gtk.Window):
         self.file_icons = {}
         folder = settings.get("project_folder")
         self.project_folder = folder if folder and Path(folder).is_dir() else None
+        self.loaded_folder = None
         self._load_project()
         return page
 
     def show_panel_page(self, name):
-        """Open the side panel at one of its views: outline, citations or files."""
+        """Open the side panel at one of its views: outline, citations or files.
+        Returns False (and says so) if that view is turned off in Settings."""
+        if name not in self.panel_views:
+            label = dict(PANEL_VIEWS)[name]
+            self._flash(f"{label} is turned off in Settings → Side Panel")
+            return False
         self.panel_btn.set_active(True)
         self.panel_stack.set_visible_child_name(name)
+        return True
 
     def choose_project_folder(self):
         """File → Open Folder…: choose the folder the Files view shows."""
         dlg = Gtk.FileChooserNative.new("Open Folder", self, Gtk.FileChooserAction.SELECT_FOLDER,
                                         None, None)
-        if self.project_folder:
-            dlg.set_current_folder(self.project_folder)
-        folder = dlg.get_filename() if dlg.run() == Gtk.ResponseType.ACCEPT else None
+        if self.shown_folder():
+            dlg.set_current_folder(self.shown_folder())
+        folder = None
+        if dlg.run() == Gtk.ResponseType.ACCEPT:
+            # Some desktops' pickers (COSMIC's among them) reply with an
+            # address (file:///home/...) rather than a plain path, so ask for
+            # the folder as a file object and get its path from that.
+            chosen = dlg.get_file()
+            folder = chosen.get_path() if chosen else dlg.get_filename()
         dlg.destroy()
         if folder:
             self.project_folder = folder
@@ -2096,25 +3088,43 @@ class Window(Gtk.Window):
             self._load_project()
             self.show_panel_page("files")
 
+    def shown_folder(self):
+        """The folder the Files view shows: your project folder, or until you
+        choose one, the folder of the file you're working on."""
+        if self.project_folder:
+            return self.project_folder
+        if self.doc and self.md_path:
+            return str(Path(self.md_path).parent)
+        return None
+
     def _load_project(self):
-        """Show the project folder from scratch."""
+        """Show the folder from scratch."""
+        self.loaded_folder = self.shown_folder()
         for monitor in self.file_monitors.values():
             monitor.cancel()
         self.file_monitors.clear()
         self.folder_rows.clear()
         self.files_store.clear()
-        has_folder = bool(self.project_folder)
-        self.files_hint.set_visible(not has_folder)
-        self.files_scroller.set_visible(has_folder)
-        self.files_title.set_visible(has_folder)
-        self.files_hint.set_no_show_all(has_folder)        # so show_all leaves
-        self.files_scroller.set_no_show_all(not has_folder)  # these as they are
-        self.files_title.set_no_show_all(not has_folder)
-        if not has_folder:
+        folder = self.loaded_folder
+        # Show either the hint or the tree. Each widget is shown or hidden
+        # together with everything inside it (show_all), and marked so the
+        # window's own show_all at startup leaves the choice alone.
+        for widget, wanted in ((self.files_hint, not folder),
+                               (self.files_scroller, bool(folder)),
+                               (self.files_title, bool(folder))):
+            widget.set_no_show_all(False)
+            if wanted:
+                widget.show_all()
+            else:
+                widget.hide()
+            widget.set_no_show_all(True)
+        if not folder:
             return
-        self.files_title.set_markup(f"<b>{GLib.markup_escape_text(Path(self.project_folder).name)}</b>")
-        self.files_title.set_tooltip_text(self.project_folder)
-        self._fill_folder(None, self.project_folder)
+        name = Path(folder).name or folder
+        note = "" if self.project_folder else "  <small>(this file’s folder)</small>"
+        self.files_title.set_markup(f"<b>{GLib.markup_escape_text(name)}</b>{note}")
+        self.files_title.set_tooltip_text(folder)
+        self._fill_folder(None, folder)
         self.reveal_in_files()
 
     def _fill_folder(self, row, folder):
@@ -2155,7 +3165,7 @@ class Window(Gtk.Window):
     def _refresh_folder(self, folder):
         """Re-read one folder, keeping the subfolders that were open, open."""
         self.folder_refresh[folder] = 0
-        if folder == self.project_folder:
+        if folder == self.loaded_folder:
             row = None
         else:
             ref = self.folder_rows.get(folder)
@@ -2179,7 +3189,7 @@ class Window(Gtk.Window):
         self.reveal_in_files()
         return False
 
-    def _file_icon(self, _column, cell, model, row, _data):
+    def _file_icon(self, _column, cell, model, row, *_data):
         """Called by GTK as it draws each row: a folder or a page icon."""
         name = "galley-folder-symbolic" if model[row][2] else "galley-document-symbolic"
         if name not in self.file_icons:
@@ -2202,14 +3212,18 @@ class Window(Gtk.Window):
         """Highlight the current tab's file in the tree, opening the folders
         above it, if it's inside the project folder."""
         selection = self.files_tree.get_selection()
-        if not (self.project_folder and self.doc and self.md_path):
+        if self.shown_folder() != self.loaded_folder:
+            self._load_project()   # no project folder: follow the current file's folder
+            return                 # (_load_project comes back here once it's loaded)
+        folder = self.loaded_folder
+        if not (folder and self.doc and self.md_path):
             selection.unselect_all()
             return
         try:
-            parts = Path(self.md_path).relative_to(Path(self.project_folder).resolve()).parts
+            parts = Path(self.md_path).relative_to(Path(folder).resolve()).parts
         except ValueError:
             try:   # the folder itself may be written differently (a link, say)
-                parts = Path(self.md_path).relative_to(self.project_folder).parts
+                parts = Path(self.md_path).relative_to(folder).parts
             except ValueError:
                 selection.unselect_all()
                 return   # the file is outside the project
@@ -2227,6 +3241,249 @@ class Window(Gtk.Window):
         path = self.files_store.get_path(row)
         selection.select_path(path)
         self.files_tree.scroll_to_cell(path, None, False, 0, 0)
+
+    # --- Notes: the footnotes, editable in the side panel ---------------
+    # Each note has its own small text box. Typing in one writes the change
+    # into the document a moment later, without moving the editor's cursor.
+    # Changes made in the editor flow the other way when the preview updates.
+    def _notes_page(self):
+        """Build the Notes view: buttons at the top, then one box per note."""
+        insert_btn = shrinking_button("Insert Footnote",
+                                      "Add a footnote at the cursor in the text (Ctrl+Alt+F)")
+        insert_btn.connect("clicked", lambda _b: self.insert_footnote())
+        renumber_btn = shrinking_button("Renumber", "Number the footnotes 1, 2, 3… in reading order")
+        renumber_btn.connect("clicked", lambda _b: self.renumber_footnotes())
+        top = Gtk.Box(spacing=4, margin=6)
+        top.pack_start(insert_btn, True, True, 0)
+        top.pack_start(renumber_btn, True, True, 0)
+        self.notes_status = Gtk.Label(xalign=0, wrap=True, margin_start=8, margin_end=8)
+        self.notes_status.get_style_context().add_class("dim-label")
+        self.notes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                 margin_start=6, margin_end=6, margin_bottom=10)
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=PANEL_SCROLL)
+        scroller.add(self.notes_box)
+        # Keep the note you're typing in scrolled into view.
+        self.notes_box.set_focus_vadjustment(scroller.get_vadjustment())
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.pack_start(top, False, False, 0)
+        page.pack_start(self.notes_status, False, False, 0)
+        page.pack_start(scroller, True, True, 0)
+        self.note_entries = {}       # (label, occurrence) -> the note's text buffer
+        self.note_views = {}         # (label, occurrence) -> its text box
+        self.note_previews = {}      # (label, occurrence) -> its one-line preview
+        self.note_buttons = {}       # (label, occurrence) -> its button, which opens and closes it
+        self.note_revealers = {}     # (label, occurrence) -> the part that opens beneath the button
+        self.notes_signature = None  # what the list was built from
+        self.updating_notes = False  # True while Galley itself fills the boxes
+        self.writing_note = False    # True while a note is written into the document
+        self.note_write_ids = {}
+        return page
+
+    def notes_showing(self):
+        """Is the Notes view open in the side panel?"""
+        return (self.panel_btn.get_active() and "notes" in self.panel_views
+                and self.panel_stack.get_visible_child_name() == "notes")
+
+    def update_notes(self):
+        """Bring the Notes view up to date with the current tab: rebuild the
+        list if footnotes were added, removed or renumbered; otherwise just
+        refresh each note's text (except the one you're typing in)."""
+        if not (self.doc and self.notes_showing()):
+            return
+        text = self.text()
+        notes = footnote_notes(text)
+        problems = footnote_problems(text)
+        if problems or footnote_repeats(text):
+            self.notes_status.set_text("Some footnotes need attention: see the warning in "
+                                       "the status bar.")
+        elif footnotes_out_of_order(text) is not None:
+            self.notes_status.set_text("The numbers aren’t 1, 2, 3… in reading order (or one "
+                                       "is labelled like 2a, or with a name): Renumber puts "
+                                       "them right.")
+        elif not notes:
+            self.notes_status.set_text("No footnotes yet. Insert Footnote adds one at the "
+                                       "cursor in the text.")
+        else:
+            self.notes_status.set_text("")
+        self.notes_status.set_visible(bool(self.notes_status.get_text()))
+        signature = (self.doc.uid, [(n["label"], n["occurrence"], n["ref"] is not None)
+                                    for n in notes])
+        if signature != self.notes_signature:
+            self._build_notes(notes, text)
+            self.notes_signature = signature
+            return
+        self.updating_notes = True
+        for n in notes:
+            key = (n["label"], n["occurrence"])
+            view, buffer = self.note_views.get(key), self.note_entries.get(key)
+            if buffer and not view.has_focus():
+                current = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+                if current != n["text"]:
+                    buffer.set_text(n["text"])
+            if key in self.note_previews:
+                self.note_previews[key].set_text(self._note_preview(n["text"]))
+        self.updating_notes = False
+
+    @staticmethod
+    def _note_preview(text):
+        """A note's first line, for its row while it's closed."""
+        first = text.strip().split("\n")[0] if text.strip() else ""
+        return first or "(empty: click to write it)"
+
+    def _build_notes(self, notes, text):
+        """Make a button for each note, stacked like vertical tabs: it shows
+        the note's number, the words it belongs to and its first line. Click
+        it to open the note beneath it for editing; opening one closes the
+        others."""
+        for child in self.notes_box.get_children():
+            self.notes_box.remove(child)
+        self.note_entries.clear()
+        self.note_views.clear()
+        self.note_previews = {}
+        self.note_buttons = {}
+        self.note_revealers = {}
+        self.updating_notes = True
+        for n in notes:
+            key = (n["label"], n["occurrence"])
+            if n["ref"] is not None:
+                where = GLib.markup_escape_text(context_snippet(text, n["ref"]))
+            elif n["occurrence"]:
+                where = "(a second note with this number)"
+            else:
+                where = "(not referenced in the text)"
+            heading = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            heading.set_markup(f'<span foreground="{self.note_accent}"><b>'
+                               f"{GLib.markup_escape_text(n['label'])}</b></span>   <small>{where}</small>")
+            preview = Gtk.Label(label=self._note_preview(n["text"]), xalign=0,
+                                ellipsize=Pango.EllipsizeMode.END)
+            preview.get_style_context().add_class("dim-label")
+            face = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            face.pack_start(heading, False, False, 0)
+            face.pack_start(preview, False, False, 0)
+            button = Gtk.ToggleButton(focus_on_click=False)
+            button.add(face)
+            button.get_style_context().add_class("galley-note-tab")
+
+            # The editing box, sized to show the whole note (see _fit_note).
+            buffer = Gtk.TextBuffer()
+            buffer.set_text(n["text"])
+            buffer.connect("changed", self._on_note_edited, key)
+            view = Gtk.TextView(buffer=buffer, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                                left_margin=6, right_margin=6, top_margin=4, bottom_margin=4)
+            view.get_style_context().add_class("galley-note")
+            if Gspell:
+                Gspell.TextView.get_from_gtk_text_view(view).basic_setup()
+            holder = Gtk.ScrolledWindow(hscrollbar_policy=PANEL_SCROLL,
+                                        vscrollbar_policy=Gtk.PolicyType.EXTERNAL)
+            holder.add(view)
+            view.connect("size-allocate", lambda v, _a, h=holder: self._fit_note_later(v, h))
+            buffer.connect("changed", lambda _b, v=view, h=holder: self._fit_note_later(v, h))
+            show = Gtk.Button(label="Show in text", relief=Gtk.ReliefStyle.NONE,
+                              halign=Gtk.Align.END, focus_on_click=False,
+                              tooltip_text="Go to where this note is referenced")
+            if n["ref"] is not None:
+                show.connect("clicked", lambda _b, p=n["ref"]: self._jump_to_offset(p))
+            else:
+                show.set_sensitive(False)
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            body.get_style_context().add_class("galley-note-body")
+            body.pack_start(holder, False, False, 0)
+            body.pack_start(show, False, False, 0)
+            revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+                                    transition_duration=120)
+            revealer.add(body)
+
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            card.pack_start(button, False, False, 0)
+            card.pack_start(revealer, False, False, 0)
+            self.notes_box.pack_start(card, False, False, 0)
+            button.connect("toggled", self._on_note_opened, key)
+            self.note_entries[key], self.note_views[key] = buffer, view
+            self.note_previews[key] = preview
+            self.note_buttons[key], self.note_revealers[key] = button, revealer
+        self.notes_box.show_all()
+        self.updating_notes = False
+
+    def _fit_note_later(self, view, holder):
+        """Resize a note's box once GTK has finished laying it out."""
+        if not getattr(view, "fit_pending", False):
+            view.fit_pending = True
+            GLib.idle_add(self._fit_note, view, holder)
+
+    def _fit_note(self, view, holder):
+        """Make a note's box exactly as tall as its text, so the whole note
+        shows. GTK can't be trusted to work this out for a wrapping text box,
+        so Galley measures where the last line ends."""
+        view.fit_pending = False
+        end = view.get_buffer().get_end_iter()
+        y, line_height = view.get_line_yrange(end)
+        height = max(y + line_height + view.get_top_margin() + view.get_bottom_margin() + 2, 36)
+        if holder.get_min_content_height() != height:
+            # Set both limits to the same height, in an order GTK accepts.
+            if height > holder.get_max_content_height() >= 0:
+                holder.set_max_content_height(height)
+                holder.set_min_content_height(height)
+            else:
+                holder.set_min_content_height(height)
+                holder.set_max_content_height(height)
+        return False
+
+    def _on_note_opened(self, button, key):
+        """A note's button was pressed or released. Pressing one opens its
+        note beneath it (closing any other), hides its one-line preview, and
+        puts you in the note, ready to type."""
+        is_open = button.get_active()
+        self.note_revealers[key].set_reveal_child(is_open)
+        self.note_previews[key].set_visible(not is_open)
+        if not is_open:
+            return
+        for other, other_button in self.note_buttons.items():
+            if other != key and other_button.get_active():
+                other_button.set_active(False)
+        view = self.note_views[key]
+        view.get_buffer().place_cursor(view.get_buffer().get_end_iter())
+        view.grab_focus()
+
+    def focus_note(self, label):
+        """Open a note in the Notes view, with the cursor at its end."""
+        button = self.note_buttons.get((label, 0))
+        if button:
+            if button.get_active():
+                self._on_note_opened(button, (label, 0))
+            else:
+                button.set_active(True)   # this also opens it and focuses its box
+
+    def _on_note_edited(self, _buffer, key):
+        """You typed in a note's box: write it into the document shortly
+        (after a short pause, so a burst of typing is one change to undo)."""
+        if self.updating_notes:
+            return   # Galley filling the box, not you typing
+        if self.note_write_ids.get(key):
+            GLib.source_remove(self.note_write_ids[key])
+        self.note_write_ids[key] = GLib.timeout_add(400, self._write_note, key)
+
+    def _write_note(self, key):
+        """Put one note's text from the Notes view into the document, changing
+        only that note, so the editor's cursor and view stay where they are."""
+        self.note_write_ids[key] = 0
+        buffer = self.note_entries.get(key)
+        if buffer is None:
+            return False   # the list was rebuilt since
+        display = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+        change = note_replacement(self.text(), key[0], key[1], display)
+        if change is None:
+            return False
+        start, end, new = change
+        buf = self.buffer
+        if buf.get_text(buf.get_iter_at_offset(start), buf.get_iter_at_offset(end), True) == new:
+            return False
+        self.writing_note = True
+        buf.begin_user_action()   # one undo step in the editor
+        buf.delete(buf.get_iter_at_offset(start), buf.get_iter_at_offset(end))
+        buf.insert(buf.get_iter_at_offset(start), new)
+        buf.end_user_action()
+        self.writing_note = False
+        return False
 
     # --- Side panel and outline ----------------------------------------
     # Headings: "# Title" style (ATX) lines, and the start of ``` code blocks,
@@ -2251,14 +3508,85 @@ class Window(Gtk.Window):
         return False
 
     def _place_panel(self):
-        """Give the panel its remembered width, measured from the right."""
+        """Give the panel its remembered width, on whichever side it's on."""
         if not self.panel.get_visible():
             return False
         total = self.outer.get_allocated_width()
         if total <= 1:
             return True   # the window isn't laid out yet: try again shortly
-        self.outer.set_position(max(200, total - self.panel_width))
+        if self.panel_side == "left":
+            self.outer.set_position(self.panel_width)
+        else:
+            self.outer.set_position(max(200, total - self.panel_width))
         return False
+
+    def _arrange_panel(self):
+        """Put the side panel on its side of the editor and preview. The
+        panel keeps its width when the window resizes (resize=False)."""
+        for child in self.outer.get_children():
+            self.outer.remove(child)
+        if self.panel_side == "left":
+            self.outer.pack1(self.panel, resize=False, shrink=False)
+            self.outer.pack2(self.content, resize=True, shrink=False)
+        else:
+            self.outer.pack1(self.content, resize=True, shrink=False)
+            self.outer.pack2(self.panel, resize=False, shrink=False)
+        GLib.idle_add(self._place_panel)
+
+    def set_panel_side(self, side):
+        """Settings → Side Panel: put the panel, and its button, on the left or right."""
+        self.panel_side = side
+        self._save_setting("panel_side", side)
+        for button_side, button in self.panel_buttons.items():
+            button.set_no_show_all(button_side != side)
+            button.set_visible(button_side == side)
+        self._arrange_panel()
+
+    @property
+    def panel_btn(self):
+        """The side panel's button: the one on the panel's side."""
+        return self.panel_buttons[self.panel_side]
+
+    def _on_panel_button(self, button):
+        """Either panel button was clicked: keep the two in step, and show
+        or hide the panel."""
+        on = button.get_active()
+        for other in self.panel_buttons.values():
+            if other is not button and other.get_active() != on:
+                other.set_active(on)
+        self.show_panel(on)
+
+    def _panel_view_items(self):
+        """Check items for Settings → Side Panel: which views the panel offers."""
+        items = []
+        for name, label in PANEL_VIEWS:
+            item = self._item(label, kind="check")
+            item.set_active(name in self.panel_views)
+            item.connect("toggled", lambda i, n=name: self.set_panel_view(n, i.get_active(), i))
+            items.append(item)
+        return items
+
+    def set_panel_view(self, name, on, item=None):
+        """Offer, or stop offering, one of the panel's views."""
+        if not on and self.panel_views == [name]:
+            # The panel needs at least one view: tick this one again.
+            self._flash("The side panel needs at least one view")
+            if item:
+                GLib.idle_add(lambda: item.set_active(True) and False)
+            return
+        wanted = set(self.panel_views) | {name} if on else set(self.panel_views) - {name}
+        self.panel_views = [n for n, _label in PANEL_VIEWS if n in wanted]   # keep their order
+        self._save_setting("panel_views", self.panel_views)
+        self.apply_panel_views()
+
+    def apply_panel_views(self):
+        """Show only the chosen views. With one, the buttons at the top go too."""
+        for name, page in self.panel_pages.items():
+            page.set_visible(name in self.panel_views)
+            self.view_buttons[name].set_visible(name in self.panel_views)
+        self.panel_switcher.set_visible(len(self.panel_views) > 1)
+        if self.panel_stack.get_visible_child_name() not in self.panel_views:
+            self.panel_stack.set_visible_child_name(self.panel_views[0])
 
     def _on_panel_page(self, stack, _pspec, save=True):
         """You switched the side panel between Outline and Citations."""
@@ -2267,6 +3595,8 @@ class Window(Gtk.Window):
             self._save_setting("panel_page", page)
         if page == "citations" and self.panel_btn.get_active():
             self.load_collections()   # so the collection menu is ready when opened
+        if page == "notes":
+            self.update_notes()
 
     def show_panel(self, on):
         """F9 / the panel button: show or hide the side panel."""
@@ -2277,6 +3607,7 @@ class Window(Gtk.Window):
         self._save_setting("panel", on)
         if on:
             self.update_outline()
+            self.update_notes()
 
     def headings(self, text):
         """(level, title, line) for each heading, skipping code and front matter."""
@@ -2546,8 +3877,40 @@ class Window(Gtk.Window):
             f".galley-outline label {{ font-size: {size * 0.9:.1f}pt; }}"
             ".galley-outline row { min-height: 0; padding: 0; }"
             ".galley-outline-top { font-weight: bold; }"
+            f".galley-zotero-notice {{ color: {self.note_accent}; }}"
+            f"textview.galley-note {{ font-size: {size * 0.92:.1f}pt; }}"
+            # The Notes view: each note a button, stacked like vertical tabs;
+            # the open one joined to its editing box beneath.
+            # Orange accents: a stripe down each tab's left edge (stronger on
+            # the open one, which is also tinted), carried on down its box.
+            "button.galley-note-tab { padding: 5px 8px; border-radius: 6px; "
+            f"  border-left: 3px solid alpha({self.note_accent}, 0.45); }}"
+            "button.galley-note-tab:checked { border-bottom-left-radius: 0; "
+            f"  border-bottom-right-radius: 0; border-left-color: {self.note_accent}; "
+            f"  background-image: none; background-color: alpha({self.note_accent}, 0.16); }}"
+            f".galley-note-body {{ border: 1px solid alpha({self.note_accent}, 0.45); border-top: none; "
+            f"  border-left: 3px solid {self.note_accent}; "
+            "  border-radius: 0 0 6px 6px; background: @theme_base_color; padding: 2px 0 0; }"
             # The tab row: its (empty) page area takes no space below the tabs.
             ".galley-tabs > stack { min-height: 0; }"
+            # Tabs shaped like the tabs of manila folders: rounded at the top,
+            # the ones behind slightly shaded, the current one lifted in front.
+            # The colours come from your desktop theme (@theme_...), so they
+            # suit light and dark themes alike.
+            "notebook.galley-tabs > header { border: none; box-shadow: none; "
+            "  background: alpha(@theme_fg_color, 0.035); padding: 5px 8px 0; }"
+            "notebook.galley-tabs > header > tabs > tab { min-height: 0; "
+            "  padding: 3px 8px; margin: 0 2px 0 0; "
+            "  border: 1px solid alpha(@theme_fg_color, 0.14); border-bottom: none; "
+            "  border-radius: 10px 10px 0 0; box-shadow: none; "
+            "  background: alpha(@theme_fg_color, 0.07); color: alpha(@theme_fg_color, 0.7); }"
+            "notebook.galley-tabs > header > tabs > tab:hover { "
+            "  background: alpha(@theme_fg_color, 0.11); }"
+            "notebook.galley-tabs > header > tabs > tab:checked { "
+            "  background: @theme_base_color; color: @theme_fg_color; "
+            "  border-color: alpha(@theme_fg_color, 0.22); }"
+            "notebook.galley-tabs > header > tabs > tab button { min-height: 0; min-width: 0; "
+            "  padding: 0 1px; margin-left: 3px; }"
             # The panel's Outline / Citations buttons: compact.
             f".galley-switcher button {{ min-height: 0; min-width: 0; padding: 1px 10px; "
             f"font-size: {size * 0.85:.1f}pt; }}"
@@ -2610,7 +3973,8 @@ class Window(Gtk.Window):
             act("Insert table", "Insert Table…"), act("Tidy table", "Tidy This Table"),
             self._item("Tidy All Tables", self.tidy_all_tables)])
         for item in [None, act("Bold"), act("Italic"), act("Inline code"), act("Link"),
-                     act("Insert footnote", "Footnote"),
+                     self._submenu("Footnotes", [act("Insert footnote", "Insert Footnote"),
+                                                 act("Renumber footnotes", "Renumber Footnotes")]),
                      paragraph, table, self._zotero_submenu()]:
             popup.append(item or Gtk.SeparatorMenuItem())
         # Tidy up separators left doubled, or at either end, by the removals.
@@ -2947,7 +4311,7 @@ class Window(Gtk.Window):
         restored = []
         for tab in session.get("tabs", []):
             if Path(tab.get("path", "")).is_file():
-                self.open_path(tab["path"])
+                self.open_path(tab["path"], new_tab=True)
                 restored.append((self.doc, tab.get("cursor", 0)))
         for doc, offset in restored:
             it = doc.buffer.get_iter_at_offset(min(offset, doc.buffer.get_char_count()))
@@ -3108,27 +4472,34 @@ class Window(Gtk.Window):
 
     def _citations_page(self):
         """Search your Zotero library and link the selected text to an item."""
-        self.cite_entry = Gtk.SearchEntry(placeholder_text="Search Zotero",
-                                          margin_start=6, margin_end=6)
+        self.cite_entry = Gtk.SearchEntry(placeholder_text="Search Zotero", width_chars=6,
+                                          margin_start=6, margin_end=6)   # can be narrow
         self.cite_status = Gtk.Label(xalign=0, wrap=True, margin_start=8, margin_end=8,
                                      margin_top=4, margin_bottom=4,
                                      label="Select some text, then choose an item to link it to.")
         self.cite_status.get_style_context().add_class("dim-label")
+        # Shown while Galley can't reach Zotero, so you know to open it.
+        self.zotero_notice = Gtk.Label(xalign=0, wrap=True, margin_start=8, margin_end=8,
+                                       margin_top=4, label=f"⚠ {ZOTERO_CLOSED}")
+        self.zotero_notice.get_style_context().add_class("galley-zotero-notice")
+        self.zotero_notice.set_no_show_all(True)
         self.cite_results = Gtk.ListBox(activate_on_single_click=False)
         self.cite_results.get_style_context().add_class("galley-outline")
         self.cite_results.connect("row-activated", lambda _b, row: self.link_citation(row))
-        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=PANEL_SCROLL)
         scroller.add(self.cite_results)
-        link_btn = Gtk.Button(label="Link Selected Text", tooltip_text="Or double-click an item")
+        link_btn = shrinking_button("Link Selected Text", "Link the selected text to this item "
+                                    "(or double-click an item)")
         link_btn.connect("clicked", lambda _b: self.link_citation(self.cite_results.get_selected_row()))
-        bib_btn = Gtk.Button(label="Update Bibliography",
-                             tooltip_text="Insert or update the bibliography of linked items")
+        bib_btn = shrinking_button("Update Bibliography",
+                                   "Insert or update the bibliography of linked items")
         bib_btn.connect("clicked", lambda _b: self.insert_bibliography())
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=6)
         buttons.pack_start(link_btn, False, False, 0)
         buttons.pack_start(bib_btn, False, False, 0)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         page.pack_start(self.cite_entry, False, False, 0)
+        page.pack_start(self.zotero_notice, False, False, 0)
         page.pack_start(self.cite_status, False, False, 0)
         page.pack_start(scroller, True, True, 0)
         page.pack_start(buttons, False, False, 0)
@@ -3150,6 +4521,7 @@ class Window(Gtk.Window):
         self.cite_search = {"seq": 0, "timer": 0, "tag_seq": 0}
         self.collections = None   # loaded from Zotero when first needed
         self.collections_loading = False
+        self.collections_failed = False   # the last try found Zotero closed
         self.cite_entry.connect("search-changed", self._on_cite_search_changed)
         self.cite_entry.connect("changed", lambda _e: self._update_suggestions())
         self.cite_hide_id = 0   # a pending "close the drop-down" check, if any
@@ -3164,8 +4536,8 @@ class Window(Gtk.Window):
         """Ctrl+Shift+K: open the Citations panel, searching for the selected text."""
         bounds = self.buffer.get_selection_bounds()
         selected = self.buffer.get_text(*bounds, True).strip() if bounds else ""
-        self.panel_btn.set_active(True)
-        self.panel_stack.set_visible_child_name("citations")
+        if not self.show_panel_page("citations"):
+            return
         if selected and "\n" not in selected:
             self.cite_entry.set_text(selected[:80])   # searching starts by itself
         self.cite_entry.grab_focus()
@@ -3178,10 +4550,18 @@ class Window(Gtk.Window):
         self.collections_loading = True
 
         def done(found, error):
-            """Back on the main thread: keep the list, unless Zotero couldn't be reached."""
+            """Back on the main thread: keep the list, and show it if you're
+            waiting for it in the drop-down."""
             self.collections_loading = False
+            self.collections_failed = bool(error)
+            self._zotero_reached(not error)
             if not error:
                 self.collections = found   # if Zotero wasn't running, try again next time
+            if self.cite_entry.has_focus() and self._current_token().lower().startswith("collection:"):
+                if error:   # say so, without asking Zotero again straight away
+                    self._show_suggestions([("hint", "collection", "", ZOTERO_CLOSED)])
+                else:
+                    self._update_suggestions()
         in_background(fetch_collections, done)
 
     # The drop-down: operators when you start a new word, then values for
@@ -3189,7 +4569,7 @@ class Window(Gtk.Window):
     def _current_token(self):
         """The word being typed at the end of the citation search box, such as
         `tag:rhet` or `collection:"Plain st` (quotes allow spaces)."""
-        m = re.search(r'(\w+:"[^"]*|\S*)$', self.cite_entry.get_text())
+        m = re.search(r'(\w+:\s*"[^"]*|\w+:\s*\S*|\S*)$', self.cite_entry.get_text())
         return m.group(1) if m else ""
 
     def _update_suggestions(self):
@@ -3198,17 +4578,27 @@ class Window(Gtk.Window):
         rows = []
         if ":" in token:
             op, _sep, value = token.partition(":")
-            op, value = op.lower(), value.lstrip('"').lower()
+            op, value = op.lower(), value.strip().lstrip('"').lower()
             if op == "collection":
                 self.load_collections()
-                for name, _key, depth in (self.collections or []):
-                    if value in name.lower():
-                        rows.append(("value", op, name, "    " * depth + name))
+                if self.collections is None:
+                    # Still on its way from Zotero, or Zotero isn't open.
+                    note = ZOTERO_CLOSED if getattr(self, "collections_failed", False) \
+                        else "Loading your collections…"
+                    rows = [("hint", op, "", note)]
+                else:
+                    for name, _key, depth in self.collections:
+                        if value in name.lower():
+                            rows.append(("value", op, name, "    " * depth + name))
+                    rows = rows or [("hint", op, "", "No collection matches that")]
             elif op == "type":
                 rows = [("value", op, t, t) for t in ITEM_TYPES if t.startswith(value)]
+                rows = rows or [("hint", op, "", "No item type starts with that")]
             elif op == "tag":
                 self._suggest_tags(value)
                 return
+            elif op in CITE_HINTS and not value:
+                rows = [("hint", op, "", CITE_HINTS[op])]
         elif not token.startswith("#"):
             rows = [("op", name, name, f"{name}  <small>{desc}</small>")
                     for name, desc in CITE_OPERATORS if name.startswith(token.lower())]
@@ -3228,8 +4618,14 @@ class Window(Gtk.Window):
 
         def done(tags, error):
             """Back on the main thread: show them, unless a newer request has replaced this one."""
-            if seq == self.cite_search["tag_seq"] and not error:
-                self._show_suggestions([("value", "tag", t, t) for t in tags])
+            if seq != self.cite_search["tag_seq"]:
+                return   # a newer request has replaced this one
+            self._zotero_reached(not error)
+            if error:
+                self._show_suggestions([("hint", "tag", "", ZOTERO_CLOSED)])
+            else:
+                self._show_suggestions([("value", "tag", t, t) for t in tags]
+                                       or [("hint", "tag", "", "No tag starts with that")])
         in_background(work, done)
 
     def _show_suggestions(self, rows):
@@ -3242,10 +4638,14 @@ class Window(Gtk.Window):
             return
         for kind, op, value, text in rows:
             label = Gtk.Label(xalign=0, margin_start=8, margin_end=8, margin_top=3, margin_bottom=3)
-            label.set_markup(text if kind == "op" else GLib.markup_escape_text(text))
-            row = Gtk.ListBoxRow()
+            if kind == "hint":   # a note, not something to choose
+                label.set_markup(f"<i>{GLib.markup_escape_text(text)}</i>")
+                label.get_style_context().add_class("dim-label")
+            else:
+                label.set_markup(text if kind == "op" else GLib.markup_escape_text(text))
+            row = Gtk.ListBoxRow(selectable=kind != "hint", activatable=kind != "hint")
             row.add(label)
-            row.suggestion = (kind, op, value)
+            row.suggestion = None if kind == "hint" else (kind, op, value)
             self.cite_pop_list.add(row)
         self.cite_pop_scroll.show_all()   # the scroller as well as the rows
         self.cite_pop_list.unselect_all()
@@ -3276,8 +4676,8 @@ class Window(Gtk.Window):
 
     def _apply_suggestion(self, row):
         """Put the chosen operator, or operator and value, into the search."""
-        if row is None:
-            return
+        if row is None or row.suggestion is None:
+            return   # nothing chosen, or a hint
         kind, op, value = row.suggestion
         text = self.cite_entry.get_text()
         base = text[:len(text) - len(self._current_token())]
@@ -3300,7 +4700,9 @@ class Window(Gtk.Window):
         key = event.keyval
         popup = self.cite_pop.get_visible()
         if popup and key in (Gdk.KEY_Down, Gdk.KEY_Up):
-            rows = self.cite_pop_list.get_children()
+            rows = [r for r in self.cite_pop_list.get_children() if r.suggestion]   # not hints
+            if not rows:
+                return True
             current = self.cite_pop_list.get_selected_row()
             i = rows.index(current) if current in rows else -1
             i = max(0, min(len(rows) - 1, i + (1 if key == Gdk.KEY_Down else -1)))
@@ -3395,6 +4797,12 @@ class Window(Gtk.Window):
             *(result or ([], {})), error, seq))
         return False
 
+    def _zotero_reached(self, ok):
+        """Note whether Zotero answered just now: show or hide the notice under
+        the search box, and the search box's tooltip, to match."""
+        self.zotero_notice.set_visible(not ok)
+        self.cite_entry.set_tooltip_text(None if ok else ZOTERO_CLOSED)
+
     def _show_cite_results(self, items, cites, error, seq):
         """Show search results in the Citations panel, unless a newer search
         has been started since (its results will arrive shortly)."""
@@ -3402,6 +4810,7 @@ class Window(Gtk.Window):
             return False   # a newer search is on its way
         for row in self.cite_results.get_children():
             self.cite_results.remove(row)
+        self._zotero_reached(not error)
         if error:
             self.cite_status.set_text(ZOTERO_HELP)
             return False
@@ -3652,6 +5061,7 @@ def main():
         manager = GtkSource.StyleSchemeManager.get_default()
         if str(user_styles) not in manager.get_search_path():
             manager.append_search_path(str(user_styles))
+        install_editor_schemes()
     win = Window(files, css)
     win.show_all()
     if not new_window:

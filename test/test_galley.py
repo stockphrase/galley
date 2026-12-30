@@ -176,6 +176,18 @@ class Zotero(unittest.TestCase):
         self.assertEqual(query["author"], ["Williams"])
         self.assertEqual(query["type"], ["book"])
 
+    def test_spaces_after_the_colon(self):
+        query = galley.parse_cite_query('tag: rhetoric author:  Williams collection: "Plain style" clarity')
+        self.assertEqual(query["tag"], ["rhetoric"])
+        self.assertEqual(query["author"], ["Williams"])
+        self.assertEqual(query["collection"], ["Plain style"])
+        self.assertEqual(query["words"], ["clarity"])
+
+    def test_an_option_with_nothing_after_it_yet(self):
+        query = galley.parse_cite_query("clarity tag: ")
+        self.assertEqual(query["tag"], [])
+        self.assertEqual(query["words"], ["clarity"])
+
     def test_web_addresses_are_just_words(self):
         self.assertEqual(galley.parse_cite_query("see http://x.org")["words"], ["see", "http://x.org"])
 

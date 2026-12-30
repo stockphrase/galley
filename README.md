@@ -1,21 +1,12 @@
-<p align="center">
-  <img src="docs/galley.svg" width="96" height="96" alt="">
-</p>
+# Galley
 
-<h1 align="center">Galley</h1>
+![](docs/galley.svg)
 
-<p align="center">
-  A small Markdown editor for Linux with a live, typeset preview.<br>
-  <a href="https://stockphrase.github.io/galley/">Website</a>
-</p>
+A small Markdown editor for Linux with a live, typeset preview. [Website](https://stockphrase.github.io/galley/)
 
 ---
 
 Galley puts your Markdown on the left and a styled preview on the right. The preview updates as you type, uses any CSS stylesheet you choose, and exports to PDF with working links, footnotes and page numbers. A side panel shows an outline of your document or searches your Zotero library, so you can link what you write to your sources and build a bibliography from those links. Galley is a single Python file built on GTK and WebKit, which most Linux desktops already have.
-
-<!-- Add a screenshot: save one as docs/screenshot.png and uncomment this line.
-![Galley with a document open: Markdown on the left, typeset preview on the right](docs/screenshot.png)
--->
 
 ## Features
 
@@ -28,6 +19,7 @@ Galley puts your Markdown on the left and a styled preview on the right. The pre
 - **Tables**: insert a new table, tidy one or every table so the columns line up, and move between cells with Tab. Table rows never wrap in the editor, so tidied tables stay neat.
 - **Find and replace** with highlighted matches, a match counter, and Replace All as a single undo step.
 - **Footnotes** with one shortcut: Galley numbers the note, adds it where your notes are kept, and takes you there to write it. Press it again to go back.
+- **Footnotes kept in order**: a footnote inserted between others gets the right number, and the ones after it are renumbered to match (Settings → Keep Footnotes in Order). Footnotes are always numbered 1, 2, 3… in reading order: Renumber Footnotes tidies ones typed by hand, turning in-between labels like 2a, or names, into the right numbers, and can run every time you save. The status bar warns about a note with no reference, a reference with no note, two notes with the same number, numbers out of order, or a footnote number used twice; for a repeat, one click inserts a new footnote in its place, with its own note, and renumbers.
 - **Spell checking**, Markdown highlighting, undo, and editor themes in light and dark.
 - **A comfortable column**: set a maximum line length, so text stays readable in a full-screen or tiled window.
 - **Focus mode**: full screen, editor only, the current line kept mid-screen and other paragraphs dimmed.
@@ -36,6 +28,7 @@ Galley puts your Markdown on the left and a styled preview on the right. The pre
 **Organizing**
 
 - **Outline** of the document's headings in the side panel. Click one to jump there in the editor and preview.
+- **Notes**: every footnote in the side panel, in reading order, each in its own small box you can edit without leaving your place in the text. Insert and Renumber buttons sit at the top.
 - **Files**: open a project folder and browse its Markdown files in the side panel. It updates by itself as files are added or renamed, and highlights the file you're working on.
 - **YAML front matter** is recognized and left out of the preview and PDF entirely.
 - **Smart punctuation** in the preview and PDF: curly quotes, en and em dashes, and ellipses. Your source stays as you typed it.
@@ -139,9 +132,9 @@ If Galley is already open, files you open from a terminal or the Files app join 
 The header bar keeps to the essentials, leaving room to drag the window:
 
 - **File** and **Save** on the left. File has new tab, open, open folder, open recent, save, export PDF or HTML, copy as formatted text, close tab and quit. Save is grayed out when there's nothing to save.
-- Three icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline, Citations and Files), and the **three bars** open Settings: focus mode, autosave, text size, editor font, line length, bibliography style, editor theme, stylesheet, and a list of keyboard shortcuts.
+- Three icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline, Citations, Files and Notes), and the **three bars** open Settings: focus mode, autosave, whether files open in new tabs, text size, editor font, line length, bibliography style, the side panel's position and views, editor theme, stylesheet, and a list of keyboard shortcuts.
 
-The tabs run across the top of the window, above the editor and preview, and a status bar along the bottom shows the word count and the preview's stylesheet. Drag the side panel's edge to resize it.
+The tabs run across the top of the window, above the editor and preview, and a status bar along the bottom shows the word count and the preview's stylesheet. Drag the side panel's edge to resize it. Under Settings → Side Panel you can put the panel on the left instead (its button moves with it), and choose which of its four views it offers.
 
 Right-click in the editor for formatting, tables and Zotero commands.
 
@@ -157,6 +150,7 @@ Settings → Keyboard Shortcuts (or F1) lists them all inside Galley.
 | Show or hide the preview | Ctrl+Shift+P |
 | Show or hide the side panel | F9 |
 | Show your project's files | F8 |
+| Show and edit the footnotes | F7 |
 | Focus mode (Esc to leave) | F11 |
 | Larger and smaller text | Ctrl+plus, Ctrl+minus |
 | Find, next match, previous match | Ctrl+F, F3, Shift+F3 |
@@ -164,6 +158,7 @@ Settings → Keyboard Shortcuts (or F1) lists them all inside Galley.
 | Bold, italic, inline code | Ctrl+B, Ctrl+I, Ctrl+` |
 | Insert a link | Ctrl+K |
 | Insert a footnote, or jump between a footnote and its note | Ctrl+Alt+F |
+| Renumber footnotes in reading order | Ctrl+Alt+Shift+F |
 | Heading level 1 to 6, normal text | Ctrl+1 to Ctrl+6, Ctrl+0 |
 | Bulleted list, numbered list, quote | Ctrl+Shift+L, Ctrl+Shift+O, Ctrl+Shift+Q |
 | Insert table, tidy table | Ctrl+Alt+T, Ctrl+Shift+T |
@@ -226,6 +221,16 @@ After `tag:`, `collection:` or `type:`, the drop-down suggests names from your l
 **The bibliography**
 
 Click **Update Bibliography** in the Citations panel (or right-click → Zotero → Insert or Update Bibliography). Galley collects every Zotero item linked in the document, asks Zotero to format them, and inserts them as an ordinary Markdown section. Run it again after adding links and it replaces the old section in place. Choose the style under Settings → Bibliography Style: Chicago (notes and bibliography or author-date), MLA, or APA.
+
+## Window themes
+
+Galley has three window themes of its own, which color its header bar, tabs, side panel, status bar and buttons:
+
+- **Al Dark**: warm charcoal with Pop orange and cyan.
+- **Meadow**: pale sage paper with forest greens and orange.
+- **Nord**: the Nord palette's layered Polar Night with frost blue.
+
+The half-filled circle in the header bar cycles through them, and **Settings → Window Theme** picks one directly, or **Follow System** to use your desktop's look. Each has a partner editor theme that's switched on with it (turn off **Change the Editor Theme Too** to keep your own). The preview always follows your stylesheet.
 
 ## Stylesheets and themes
 
