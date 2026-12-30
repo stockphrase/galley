@@ -7,7 +7,7 @@ the themes *look*; only Alan can judge that.
 
 Run from the top of the repository:
 
-    GALLEY_FILE=galley4 python3 -m unittest discover test
+    GALLEY_FILE=galley-gtk3 python3 -m unittest discover test
 
 Skipped when testing the GTK 3 version.
 """

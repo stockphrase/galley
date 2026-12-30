@@ -11,7 +11,7 @@ Run from the top of the repository:
 
 To test another version of the program, such as the GTK 4 port, name it:
 
-    GALLEY_FILE=galley4 python3 -m unittest discover test
+    GALLEY_FILE=galley-gtk3 python3 -m unittest discover test
 
 Each test prints nothing when it passes. A failure shows what was expected
 and what Galley actually produced.

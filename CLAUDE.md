@@ -26,22 +26,21 @@ Alan is a writer and teacher, not a professional programmer. He uses Galley ever
 
 ## Repository layout
 
-- `galley`: the program (GTK 3), one Python file with no extension.
-- `galley4`: the GTK 4 port, once it exists. Leave `galley` working until the port replaces it.
+- `galley`: the program (GTK 4), one Python file with no extension.
+- `galley-gtk3`: the last GTK 3 version, kept for reference. It is no longer developed.
 - `test/test_galley.py`: automated tests of the text-handling code (no window needed).
 - `README.md`: the user documentation. It lists every feature, so it's also the port's checklist.
 - `css/`: preview and PDF stylesheets. `editor-themes/`: GtkSourceView editor themes.
 - `docs/`: the website (`index.html`), the icon and screenshot. `GTK4-PORT.md`, the port plan, is in the top folder.
-- `launcher/`: the GTK 4 version's launcher file, `io.github.stockphrase.Galley.desktop` (GTK 4 Galley's application ID is the same name, so the desktop can match the window to it). Alan installs it himself; don't touch `~/.local/share/applications`.
+- `launcher/`: the GTK 4 version's launcher file, `io.github.stockphrase.Galley.desktop` (GTK 4 Galley's application ID is the same name, so the desktop can match the window to it). It is installed as `~/.local/share/applications/io.github.stockphrase.Galley.desktop`; Alan owns that folder, so change it only when he asks.
 
 ## Commands
 
 ```bash
-./galley                                            # run the GTK 3 version
-./galley4                                           # run the GTK 4 version
-python3 -m unittest discover test                  # test the GTK 3 version
-GALLEY_FILE=galley4 python3 -m unittest discover test   # test the GTK 4 version
-python3 -W error -m py_compile galley4              # check it compiles, with warnings as errors
+./galley                                            # run Galley (GTK 4)
+python3 -m unittest discover test                  # test Galley (GTK 4)
+GALLEY_FILE=galley-gtk3 python3 -m unittest discover test   # test the old GTK 3 version
+python3 -W error -m py_compile galley               # check it compiles, with warnings as errors
 ```
 
 Run the tests after every change, and add tests for new text-handling code. You can launch the program to check it starts and to look for warnings in the terminal, but Alan judges how it looks and feels, so ask him to try interface changes.

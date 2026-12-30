@@ -7,7 +7,7 @@ GTK 3 is in maintenance mode. Galley works well on it, but GTK 4 brings sharper 
 ## Ground rules
 
 - **Build the port as a new file, `galley4`.** Leave `galley` (GTK 3) untouched and working until `galley4` does everything it does. Alan keeps using `galley` meanwhile.
-- **Copy the text-handling functions across unchanged.** These are the module-level functions with no GTK in them: front matter, Markdown conversion, word counts, tables, lists, headings, footnotes (renumbering, problems, notes), Zotero search parsing, and bibliographies. `GALLEY_FILE=galley4 python3 -m unittest discover test` must pass at every stage.
+- **Copy the text-handling functions across unchanged.** These are the module-level functions with no GTK in them: front matter, Markdown conversion, word counts, tables, lists, headings, footnotes (renumbering, problems, notes), Zotero search parsing, and bibliographies. `python3 -m unittest discover test` must pass at every stage.
 - **Keep the settings file**, `~/.config/galley/settings.json`, and its keys, so switching versions keeps every choice.
 - **Match the README.** Every feature it describes is on the checklists below. If a feature has to change, ask Alan first.
 - **End each stage with something Alan can run**, and list what he should try.
@@ -97,11 +97,11 @@ Each stage ends with `galley4` running and the tests passing. Tick items off her
 - [ ] Galley's own icons
 - [ ] One window for all files (single instance)
 - [x] Update the README and website (Flatpak dropped from the plan)
-- [ ] With Alan's agreement, replace `galley` with `galley4`
+- [x] With Alan's agreement, replace `galley` with `galley4` (done: `galley4` is now `galley`; the last GTK 3 version is `galley-gtk3`)
 
 ## Testing
 
-- `GALLEY_FILE=galley4 python3 -m unittest discover test` after every change. Add tests for any new text-handling code.
-- `python3 -W error -m py_compile galley4` to catch syntax errors and warnings.
-- Launch `./galley4` to check it starts without errors or GTK warnings in the terminal.
+- `python3 -m unittest discover test` after every change. Add tests for any new text-handling code.
+- `python3 -W error -m py_compile galley` to catch syntax errors and warnings.
+- Launch `./galley` to check it starts without errors or GTK warnings in the terminal.
 - At the end of each stage, give Alan a short list of things to try, in plain language.

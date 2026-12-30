@@ -2,7 +2,7 @@
 Type=Application
 Name=Galley
 Comment=Write Markdown with a live, typeset preview
-Exec=galley4 %f
+Exec=galley %f
 Icon=galley
 Terminal=false
 Categories=Utility;TextEditor;

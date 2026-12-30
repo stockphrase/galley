@@ -11,7 +11,7 @@ Run from the top of the repository:
 
 To test another version of the program, such as the GTK 4 port, name it:
 
-    GALLEY_FILE=galley4 python3 -m unittest discover test
+    GALLEY_FILE=galley-gtk3 python3 -m unittest discover test
 
 These tests need the GTK 4 version (galley4), whose buffers they use; they are
 skipped when testing the GTK 3 version.
