@@ -2066,7 +2066,6 @@ class Window(Gtk.ApplicationWindow):
                      lambda on: self._set_flag("keep_footnotes_in_order", on))
         self._toggle("renumber-on-save", self.renumber_on_save,
                      lambda on: self._set_flag("renumber_footnotes_on_save", on))
-        self._action("open-folder", self.choose_project_folder)
         self._action("show-files", lambda: self.show_panel_page("files"), ["F8"])
         self._action("show-notes", lambda: self.show_panel_page("notes"), ["F7"])
         self._action("insert-bibliography", self.insert_bibliography)
@@ -2111,7 +2110,7 @@ class Window(Gtk.ApplicationWindow):
         self.recent_menu = Gio.Menu()
         menu = Gio.Menu()
         section = Gio.Menu()
-        for label, action in [("New Tab", "new"), ("Open…", "open"), ("Open Folder…", "open-folder")]:
+        for label, action in [("New Tab", "new"), ("Open…", "open")]:
             section.append(label, f"win.{action}")
         section.append_submenu("Open Recent", self.recent_menu)
         menu.append_section(None, section)
@@ -3837,7 +3836,7 @@ class Window(Gtk.ApplicationWindow):
             self._fill_folder(item.children, item.path, item)
 
     def choose_project_folder(self):
-        """File → Open Folder…: choose the folder the Files view shows."""
+        """The Files view's Open Folder… button: choose the folder it shows."""
         folder = self.pick_folder("Open Folder", self.shown_folder())
         if folder:
             self.project_folder = folder

@@ -150,7 +150,7 @@ If Galley is already open, files you open from a terminal or the Files app join 
 
 The header bar keeps to the essentials, leaving room to drag the window:
 
-- **File** and **Save** on the left. File has new tab, open, open folder, open recent, save, export PDF or HTML, copy as formatted text, close tab and quit. Save is grayed out when there's nothing to save.
+- **File** and **Save** on the left. File has new tab, open, open recent, save, export PDF or HTML, copy as formatted text, close tab and quit. Save is grayed out when there's nothing to save.
 - Icons on the right, in the same order as the panes they control: the **eye** shows or hides the preview, the **panel icon** shows or hides the side panel (Outline, Citations, Files and Notes), the **half-filled circle** changes the window theme, and the **three bars** open Settings (focus mode, autosave, whether files open in new tabs, text size, editor font, line length, bibliography style, the side panel's position and views, editor theme, window theme, stylesheet, and a list of keyboard shortcuts).
 
 The tabs run across the top of the window, above the editor and preview, and a status bar along the bottom shows the word count and the preview's stylesheet. Drag the side panel's edge to resize it. Under Settings → Side Panel you can put the panel on the left instead (its button moves with it), and choose which of its four views it offers.
